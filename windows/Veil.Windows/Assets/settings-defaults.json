@@ -1,7 +1,7 @@
 {
   "verticalTabs": false,
   "theme": "dark",
-  "accent": "mist",
+  "accent": "snow",
   "browserTheme": "default",
   "hideShieldButton": false,
   "hideDownloadsButton": false,
@@ -57,14 +57,14 @@
         "url": "https://mail.google.com"
       }
     ],
-    "showClock": true,
+    "showClock": false,
     "showSearch": true,
     "greeting": "",
-    "background": "aurora",
+    "background": "c-gray",
     "name": "",
     "use24Hour": false,
-    "animated": true,
-    "funLines": true,
+    "animated": false,
+    "funLines": false,
     "clockSize": "large",
     "tileStyle": "rounded",
     "tileSize": "medium",
@@ -79,7 +79,8 @@
     "focusEnd": 0,
     "todos": [],
     "notes": "",
-    "ntVersion": 3
+    "ntVersion": 5,
+    "focusLeft": 0
   },
   "windowOpacity": 100,
   "alwaysOnTop": false,
@@ -107,9 +108,40 @@
   "hideFromCapture": false,
   "denyMedia": false,
   "linkTabsNextToOpener": true,
-  "tabOutlines": true,
   "suggestionsEnabled": true,
   "suggestFromHistory": true,
   "suggestPopularSites": true,
-  "videoShortcuts": true
+  "videoShortcuts": true,
+  "tabBorders": false,
+  "tabShape": "round",
+  "alwaysShowClose": false,
+  "protectTabClose": true,
+  "tabAnimations": true,
+  "showFullAddress": false,
+  "suggestionCount": "normal",
+  "audioIndicator": true,
+  "youtubeAds": true,
+  "siteNotifications": true,
+  "notificationSites": [
+    "discord.com"
+  ],
+  "notificationBlocked": [],
+  "inlineAutocomplete": true,
+  "webRTCSites": [
+    "discord.com",
+    "meet.google.com",
+    "zoom.us",
+    "teams.microsoft.com",
+    "teams.live.com",
+    "whereby.com",
+    "slack.com",
+    "messenger.com",
+    "web.whatsapp.com",
+    "web.telegram.org",
+    "meet.jit.si"
+  ],
+  "uiVersion": 0,
+  "backgroundSites": [
+    "discord.com"
+  ]
 }
