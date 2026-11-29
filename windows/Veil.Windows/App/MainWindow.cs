@@ -6,7 +6,6 @@ using System.Windows.Markup;
 using System.Windows.Media;
 using Microsoft.Web.WebView2.Core;
 using Veil.Core;
-using Veil.Tor;
 
 namespace Veil;
 
@@ -15,7 +14,7 @@ static class Theme
     // dark accent, light accent (same colours as the start page and settings)
     static readonly Dictionary<string, (string dark, string light)> Accents = new()
     {
-        ["mist"] = ("#8fb3c9", "#3d6c8a"), ["coral"] = ("#f0907d", "#c4503a"), ["mint"] = ("#6fd0a8", "#26896a"),
+        ["snow"] = ("#6ec1ff", "#2b8de0"), ["mist"] = ("#8fb3c9", "#3d6c8a"), ["coral"] = ("#f0907d", "#c4503a"), ["mint"] = ("#6fd0a8", "#26896a"),
         ["violet"] = ("#ab94f5", "#6f52c9"), ["amber"] = ("#e8b058", "#a8700f"), ["pink"] = ("#f48fbe", "#be3c78"),
         ["sky"] = ("#64b5f6", "#1976d2"), ["lime"] = ("#aad65c", "#628c14"), ["crimson"] = ("#e8646e", "#b02838"),
     };
@@ -90,16 +89,17 @@ static class Theme
         r["Text"] = Solid(dark ? Rgb(236, 236, 240) : Rgb(27, 27, 31));
         r["Mute"] = Solid(dark ? Rgb(154, 154, 166) : Rgb(102, 102, 111));
         r["Line"] = Solid(dark ? Alpha(0x2B, 255) : Alpha(0x2B, 0));
+        r["TabClear"] = Brushes.Transparent;
         r["TabIdle"] = Solid(dark ? Alpha(0x09, 255) : Alpha(0x08, 0));
         r["TabHover"] = Solid(dark ? Alpha(0x14, 255) : Alpha(0x0F, 0));
-        var accent = Accents.TryGetValue(Services.Settings.Str("accent") ?? "", out var a) ? a : Accents["mist"];
+        var accent = Accents.TryGetValue(Services.Settings.Str("accent") ?? "", out var a) ? a : Accents["snow"];
         r["Accent"] = Solid(HexColor(dark ? accent.dark : accent.light));
     }
 }
 
 public sealed partial class MainWindow : Window
 {
-    public static MainWindow Current;     // the normal main window (never a Tor window)
+    public static MainWindow Current;
 
     sealed class Parts { public Image Fav; public TextBlock Title; public Button Audio, Close; }
 
@@ -129,12 +129,11 @@ public sealed partial class MainWindow : Window
     readonly Grid rootGrid = new();
     bool fullscreen; WindowState prevState; WindowStyle prevStyle;
 
-    public MainWindow(string startUrl, bool tor = false)
+    public MainWindow(string startUrl)
     {
-        isTor = tor;
-        if (!isTor) Current = this;       // Bridge and external links always talk to the normal window
+        Current = this;
         startupUrl = startUrl;
-        Title = isTor ? "Veil (Tor)" : "Veil";
+        Title = "Snowflake";
         MinWidth = 520; MinHeight = 360;
         Theme.Apply();
         SetResourceReference(BackgroundProperty, "Bg");
@@ -154,7 +153,7 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(sideWrap, 0);
         rootGrid.Children.Add(sideWrap);
 
-        for (int i = 0; i < 4; i++) chrome.RowDefinitions.Add(new RowDefinition { Height = i == 3 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
+        for (int i = 0; i < 5; i++) chrome.RowDefinitions.Add(new RowDefinition { Height = i == 4 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
         Grid.SetColumn(chrome, 1);
         rootGrid.Children.Add(chrome);
 
@@ -164,6 +163,7 @@ public sealed partial class MainWindow : Window
 
         var toolbar = BuildToolbar();
         Grid.SetRow(toolbar, 1); chrome.Children.Add(toolbar);
+        InitSuggestions();
 
         bookmarksWrap.Child = new ScrollViewer { Content = bookmarksBar, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
         bookmarksBar.Orientation = Orientation.Horizontal;
@@ -171,9 +171,11 @@ public sealed partial class MainWindow : Window
         bookmarksWrap.SetResourceReference(Border.BackgroundProperty, "Bar");
         Grid.SetRow(bookmarksWrap, 2); chrome.Children.Add(bookmarksWrap);
 
-        Grid.SetRow(content, 3); chrome.Children.Add(content);
+        var findRow = BuildFindBar();
+        Grid.SetRow(findRow, 3); chrome.Children.Add(findRow);
+        InitSplitLayout();
+        Grid.SetRow(content, 4); chrome.Children.Add(content);
         Content = rootGrid;
-        if (isTor) BuildTorOverlay();
 
         PreviewKeyDown += (s, e) =>
         {
@@ -181,10 +183,10 @@ public sealed partial class MainWindow : Window
             var m = Keyboard.Modifiers;
             if (HandleShortcut(k, m.HasFlag(ModifierKeys.Control), m.HasFlag(ModifierKeys.Shift), m.HasFlag(ModifierKeys.Alt))) e.Handled = true;
         };
-        Action onServicesChanged = () => Dispatcher.BeginInvoke(new Action(OnServicesChanged));
-        Services.Changed += onServicesChanged;
-        Closed += (s, e) => { Services.Changed -= onServicesChanged; idleTimer.Stop(); cookieTimer.Stop(); };
+        Services.Changed += () => Dispatcher.BeginInvoke(new Action(OnServicesChanged));
         SourceInitialized += (s, e) => ApplyTitleBar();
+        PreviewMouseMove += (s, e) => OnTabDragMove(e);
+        PreviewMouseLeftButtonUp += (s, e) => EndTabDrag();
         PreviewMouseDown += (s, e) =>
         {
             if (!Services.Settings.Bool("mouseNavButtons")) return;
@@ -195,7 +197,7 @@ public sealed partial class MainWindow : Window
         idleTimer.Start();
         cookieTimer.Tick += (_, __) => _ = KeepSessionCookiesAsync();
         cookieTimer.Start();
-        Loaded += async (s, e) => { if (isTor) await TorStartAsync(); else await StartAsync(); };
+        Loaded += async (s, e) => await StartAsync();
         Closing += OnClosing;
     }
 
@@ -205,8 +207,8 @@ public sealed partial class MainWindow : Window
         try { await Services.InitEnvAsync(); }
         catch (Exception ex)
         {
-            if (MessageBox.Show("Veil could not start its browser engine.\n\n" + ex.Message +
-                                "\n\nIf this says the Microsoft WebView2 Runtime is missing, install it. Open the download page?", "Veil", MessageBoxButton.YesNo, MessageBoxImage.Error) == MessageBoxResult.Yes)
+            if (MessageBox.Show("Snowflake could not start its browser engine.\n\n" + ex.Message +
+                                "\n\nIf this says the Microsoft WebView2 Runtime is missing, install it. Open the download page?", "Snowflake", MessageBoxButton.YesNo, MessageBoxImage.Error) == MessageBoxResult.Yes)
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://developer.microsoft.com/microsoft-edge/webview2/") { UseShellExecute = true });
             Close();
             return;
@@ -240,9 +242,9 @@ public sealed partial class MainWindow : Window
     {
         if (Services.Settings.Bool("didOfferLists")) return;
         Services.Settings.Set("didOfferLists", System.Text.Json.Nodes.JsonValue.Create(true));
-        var r = MessageBox.Show("Veil can block ads and trackers using the public EasyList / uBlock Origin filter lists.\n\n" +
+        var r = MessageBox.Show("Snowflake can block ads and trackers using the public EasyList / uBlock Origin filter lists.\n\n" +
             "Downloading them contacts easylist.to and ublockorigin.github.io (no cookies, no identifiers). A small built-in list works offline.\n\n" +
-            "Download the lists now?", "Veil", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            "Download the lists now?", "Snowflake", MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (r == MessageBoxResult.Yes) _ = Services.Blocker.DownloadListsAsync();
     }
 
@@ -301,7 +303,7 @@ public sealed partial class MainWindow : Window
         reloadB = Btn("\uE72C", "Reload (Ctrl+R)", () => { if (active != null) { if (active.Loading) active.Stop(); else active.Reload(); } });
         starB = Btn("\uE734", "Bookmark this page (Ctrl+D)", ToggleBookmark);
         shieldB = Btn("🛡", "Blocking for this site", ToggleShield, 13); shieldB.FontFamily = new FontFamily("Segoe UI Emoji");
-        dlB = Btn("\uE896", "Downloads (Ctrl+J)", () => OpenInternal("veil://downloads"));
+        dlB = Btn("\uE896", "Downloads (Ctrl+J)", () => ShowDownloadsMenu());
         menuB = Btn("\uE712", "Menu", () => ShowMainMenu());
 
         address.BorderThickness = new Thickness(0);
@@ -316,55 +318,26 @@ public sealed partial class MainWindow : Window
         {
             if (e.Key == Key.Enter)
             {
-                var url = UrlResolver.Resolve(address.Text, SearchTemplate);
+                var url = UrlResolver.Resolve(address.Text, SearchEngines.Template(Services.Settings.Str("searchEngine")));
                 active?.Navigate(url);
                 active?.FocusPage();
                 e.Handled = true;
             }
             else if (e.Key == Key.Escape) { UpdateChrome(true); active?.FocusPage(); e.Handled = true; }
         };
-        var field = new Border { CornerRadius = new CornerRadius(10), Height = 34, Margin = new Thickness(6, 0, 6, 0), Child = address, BorderThickness = new Thickness(1) };
+        var field = addressBox = new Border { CornerRadius = new CornerRadius(10), Height = 34, Margin = new Thickness(6, 0, 6, 0), Child = address, BorderThickness = new Thickness(1) };
         field.SetResourceReference(Border.BackgroundProperty, "Field");
         field.SetResourceReference(Border.BorderBrushProperty, "Line");
 
         var dock = new DockPanel { Margin = new Thickness(6, 4, 6, 6) };
         foreach (var b in new[] { backB, fwdB, reloadB }) { DockPanel.SetDock(b, Dock.Left); dock.Children.Add(b); }
         foreach (var b in new[] { menuB, dlB, shieldB, starB }) { DockPanel.SetDock(b, Dock.Right); dock.Children.Add(b); }
-        if (isTor)
-        {
-            torPill = BuildTorPill();
-            DockPanel.SetDock(torPill, Dock.Right);
-            dock.Children.Add(torPill);
-            field.BorderBrush = TorPurple;     // purple address bar: this is the Tor window
-        }
         dock.Children.Add(field);
         var wrap = new Border { Child = dock };
         wrap.SetResourceReference(Border.BackgroundProperty, "Bar");
         return wrap;
     }
 
-    void ShowMainMenu()
-    {
-        if (isTor) { ShowTorMenu(); return; }
-        VeilMenu.Show(menuB, new[]
-        {
-            MenuEntry.Item("New tab", () => NewTab(), "Ctrl+T"),
-            MenuEntry.Item("New private tab", () => NewTab(null, true), "Ctrl+Shift+N"),
-            MenuEntry.Item("New Tor window", () => OpenTorWindow(), "Alt+Shift+N"),
-            MenuEntry.Sep(),
-            MenuEntry.Item("History", () => OpenInternal("veil://history"), "Ctrl+H"),
-            MenuEntry.Item("Bookmarks", () => OpenInternal("veil://bookmarks")),
-            MenuEntry.Item("Downloads", () => OpenInternal("veil://downloads"), "Ctrl+J"),
-            MenuEntry.Sep(),
-            MenuEntry.Item("Privacy", () => OpenInternal("veil://privacy")),
-            MenuEntry.Item("Settings", () => OpenInternal("veil://settings"), "Ctrl+,"),
-            MenuEntry.Sep(),
-            MenuEntry.Item("Vertical tabs", () => ToggleVertical(), "Ctrl+Shift+\\"),
-            MenuEntry.Item("Full screen", () => SetFullscreen(!fullscreen), "F11"),
-            MenuEntry.Sep(),
-            MenuEntry.Item("Exit", () => Close()),
-        }, rightAlign: true);
-    }
 
     void ShowTabMenu(BrowserTab t)
     {
@@ -376,7 +349,7 @@ public sealed partial class MainWindow : Window
             MenuEntry.Item(t.Muted ? "Unmute tab" : "Mute tab", () => t.ToggleMute()),
             MenuEntry.Item("Copy address", () => { try { Clipboard.SetText(t.DisplayUrl); } catch { } }, "", t.Url.Length > 0),
             MenuEntry.Sep(),
-            MenuEntry.Item("Close tab", () => CloseTab(t), "Ctrl+W"),
+            MenuEntry.Item("Close tab", () => UserClose(t), "Ctrl+W"),
             MenuEntry.Item("Close other tabs", () => CloseOthers(t), "", tabs.Count > 1),
             MenuEntry.Item("Close tabs to the right", () => CloseRight(t), "", idx >= 0 && idx < tabs.Count - 1),
         });
@@ -434,20 +407,38 @@ public sealed partial class MainWindow : Window
     // ---------- tabs ----------
     public void OpenInternal(string url)
     {
-        if (isTor) return;      // history, settings, downloads ... belong to the normal windows
         var existing = tabs.FirstOrDefault(t => t.Url == url && !t.IsPrivate);
         if (existing != null) { Activate(existing); return; }
         if (active != null && active.Url == UrlResolver.NewTab) active.Navigate(url); else NewTab(url);
     }
 
-    public BrowserTab NewTab(string url = null, bool isPrivate = false, bool activate = true)
+    public BrowserTab NewTab(string url = null, bool isPrivate = false, bool activate = true, BrowserTab opener = null)
     {
-        if (isTor && !torReady && !torVerifying) return null;     // no tabs until Tor is verified
-        var t = new BrowserTab(this, isPrivate || isTor) { Url = url ?? UrlResolver.NewTab };
+        if (!string.IsNullOrEmpty(url) && !isPrivate && heldTabs.Count > 0)
+        {
+            var held = TakeHeld(url);
+            if (held != null)
+            {
+                int hidx = tabs.Count;
+                if (opener != null && tabs.Contains(opener) && Services.Settings.Bool("linkTabsNextToOpener")) hidx = tabs.IndexOf(opener) + 1;
+                else if (Services.Settings.Bool("newTabNextToCurrent") && active != null && tabs.Contains(active)) hidx = tabs.IndexOf(active) + 1;
+                tabs.Insert(hidx, held);
+                tabStrip.Children.Insert(hidx, held.Header);
+                FitTabs();
+                UpdateTabBadge();
+                if (BackgroundSites.NeedsNavigation(held.Url, url)) held.Navigate(url);
+                Refresh(held);
+                if (activate) Activate(held);
+                return held;
+            }
+        }
+        var t = new BrowserTab(this, isPrivate) { Url = url ?? UrlResolver.NewTab };
         t.PendingUrl = t.Url;
         t.Header = MakeHeader(t);
         t.Changed += () => Refresh(t);
-        int idx = Services.Settings.Bool("newTabNextToCurrent") && active != null ? tabs.IndexOf(active) + 1 : tabs.Count;
+        int idx = tabs.Count;
+        if (opener != null && tabs.Contains(opener) && Services.Settings.Bool("linkTabsNextToOpener")) idx = tabs.IndexOf(opener) + 1;
+        else if (Services.Settings.Bool("newTabNextToCurrent") && active != null && tabs.Contains(active)) idx = tabs.IndexOf(active) + 1;
         tabs.Insert(idx, t);
         tabStrip.Children.Insert(idx, t.Header);
         FitTabs();
@@ -457,9 +448,9 @@ public sealed partial class MainWindow : Window
         return t;
     }
 
-    public async Task<BrowserTab> CreatePopupTabAsync(bool priv)
+    public async Task<BrowserTab> CreatePopupTabAsync(bool priv, BrowserTab opener = null)
     {
-        var t = NewTab("", priv, false);
+        var t = NewTab("", priv, false, opener);
         t.IsPopup = true; t.PendingUrl = null;
         Activate(t);
         await t.EnsureCreatedAsync(content);
@@ -468,10 +459,12 @@ public sealed partial class MainWindow : Window
 
     public void Activate(BrowserTab t)
     {
+        if (splitLeft != null && t != splitLeft && t != splitRight) { splitLeft = null; splitRight = null; }
         if (active != null) active.LastActive = DateTime.Now;
         active = t;
         t.LastActive = DateTime.Now;
-        foreach (var x in tabs) { if (x.Host != null) x.Host.Visibility = x == t ? Visibility.Visible : Visibility.Collapsed; Refresh(x); }
+        foreach (var x in tabs) { if (x.Host != null) x.Host.Visibility = PaneVisible(x, t) ? Visibility.Visible : Visibility.Collapsed; Refresh(x); }
+        LayoutPanes();
         _ = ShowAsync(t);
         UpdateChrome(true);
         SaveSession();
@@ -480,9 +473,10 @@ public sealed partial class MainWindow : Window
     async Task ShowAsync(BrowserTab t)
     {
         try { await t.EnsureCreatedAsync(content); }
-        catch (Exception ex) { MessageBox.Show("Could not create a browser view:\n" + ex.Message, "Veil"); return; }
+        catch (Exception ex) { MessageBox.Show("Could not create a browser view:\n" + ex.Message, "Snowflake"); return; }
         if (t.Host == null) return;
-        t.Host.Visibility = active == t ? Visibility.Visible : Visibility.Collapsed;
+        t.Host.Visibility = PaneVisible(t, active) ? Visibility.Visible : Visibility.Collapsed;
+        LayoutPanes();
         if (active != t) return;
         if (t.Url == UrlResolver.NewTab || t.Url == "") { address.Focus(); address.SelectAll(); } else t.FocusPage();
     }
@@ -491,12 +485,13 @@ public sealed partial class MainWindow : Window
     {
         int i = tabs.IndexOf(t);
         if (i < 0) return;
+        if (t == splitLeft || t == splitRight) { splitLeft = null; splitRight = null; }
         if (!t.IsPrivate && t.Url.StartsWith("http")) closed.Push(t.Url);
         tabs.RemoveAt(i);
         tabStrip.Children.Remove(t.Header);
         FitTabs();
         UpdateTabBadge();
-        t.Dispose(content);
+        if (!TryHold(t)) t.Dispose(content);
         if (tabs.Count == 0) { Close(); return; }
         if (active == t) Activate(tabs[Math.Min(i, tabs.Count - 1)]);
         else SaveSession();
@@ -509,7 +504,7 @@ public sealed partial class MainWindow : Window
             Fav = new Image { Width = 16, Height = 16, Margin = new Thickness(0, 0, 8, 0) },
             Title = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, FontSize = 12 },
             Audio = Btn("\uE767", "Mute / unmute tab", t.ToggleMute, 11),
-            Close = Btn("\uE711", "Close tab (Ctrl+W)", () => CloseTab(t), 9),
+            Close = Btn("\uE711", "Close tab (Ctrl+W)", () => UserClose(t), 9),
         };
         foreach (var b in new[] { p.Audio, p.Close }) { b.Width = 22; b.Height = 22; }
         p.Audio.Visibility = Visibility.Collapsed;
@@ -525,10 +520,10 @@ public sealed partial class MainWindow : Window
             Child = g, CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 0, 4, 0), Margin = new Thickness(2, 0, 2, 4),
             Height = 32, BorderThickness = new Thickness(1), Cursor = Cursors.Hand, Tag = p,
         };
-        b2.MouseLeftButtonDown += (s, e) => Activate(t);
-        b2.MouseDown += (s, e) => { if (e.ChangedButton == MouseButton.Middle) CloseTab(t); };
+        b2.MouseLeftButtonDown += (s, e) => { Activate(t); BeginTabDrag(t, e); };
+        b2.MouseDown += (s, e) => { if (e.ChangedButton == MouseButton.Middle) UserClose(t); };
         b2.MouseRightButtonUp += (s, e) => { ShowTabMenu(t); e.Handled = true; };
-        b2.MouseEnter += (s, e) => { if (t != active) b2.SetResourceReference(Border.BackgroundProperty, "TabHover"); };
+        b2.MouseEnter += (s, e) => { if (t != active) b2.SetResourceReference(Border.BackgroundProperty, "TabHover"); p.Close.Opacity = 1; p.Close.IsHitTestVisible = true; };
         b2.MouseLeave += (s, e) => StyleHeader(t);
         return b2;
     }
@@ -540,18 +535,25 @@ public sealed partial class MainWindow : Window
         var p = (Parts)t.Header.Tag;
         bool on = t == active;
         t.Header.SetResourceReference(Border.BackgroundProperty, on ? "TabActive" : "TabIdle");
-        t.Header.SetResourceReference(Border.BorderBrushProperty, on ? "Accent" : "Line");
+        var S = Services.Settings;
+        bool outlined = S.Bool("tabBorders");
+        t.Header.SetResourceReference(Border.BorderBrushProperty, !outlined ? "TabClear" : (on ? "Accent" : "Line"));
+        var shape = S.Str("tabShape");
+        t.Header.CornerRadius = new CornerRadius(shape == "square" ? 3 : shape == "soft" ? 6 : 8);
         p.Title.SetResourceReference(TextBlock.ForegroundProperty, on ? "Text" : "Mute");
+        bool showClose = on || S.Bool("alwaysShowClose") || t.Header.IsMouseOver;
+        p.Close.Opacity = showClose ? 1 : 0;
+        p.Close.IsHitTestVisible = showClose;
     }
 
     void Refresh(BrowserTab t)
     {
         if (t.Header == null) return;
         var p = (Parts)t.Header.Tag;
-        p.Title.Text = (isTor ? "" : t.IsPrivate ? "🕶 " : "") + t.DisplayTitle;
+        p.Title.Text = (t.IsPrivate ? "🕶 " : "") + t.DisplayTitle;
         p.Fav.Source = t.Favicon;
         p.Audio.Content = t.Muted ? "\uE74F" : "\uE767";
-        p.Audio.Visibility = t.Audible || t.Muted ? Visibility.Visible : Visibility.Collapsed;
+        p.Audio.Visibility = (Services.Settings.Bool("audioIndicator") && t.Audible) || t.Muted ? Visibility.Visible : Visibility.Collapsed;
         StyleHeader(t);
         if (t == active) UpdateChrome(false);
         SaveSession();
@@ -561,7 +563,7 @@ public sealed partial class MainWindow : Window
     {
         if (active == null) return;
         var url = active.DisplayUrl;
-        if (force || !address.IsKeyboardFocusWithin) address.Text = UrlResolver.Display(url);
+        if (force || !address.IsKeyboardFocusWithin) address.Text = ShownAddress(url);
         backB.IsEnabled = active.CanGoBack;
         fwdB.IsEnabled = active.CanGoForward;
         reloadB.Content = active.Loading ? "\uE711" : "\uE72C";
@@ -570,7 +572,7 @@ public sealed partial class MainWindow : Window
         starB.SetResourceReference(Control.ForegroundProperty, web && Services.Bookmarks.Contains(active.Url) ? "Accent" : "Text");
         var host = UrlResolver.HostOf(active.Url);
         shieldB.Opacity = web && Services.Allowlist.Contains(host) ? 0.35 : 1.0;
-        Title = active.DisplayTitle + (isTor ? " (Tor)" : active.IsPrivate ? " (Private)" : "") + " – Veil";
+        Title = active.DisplayTitle + (active.IsPrivate ? " (Private)" : "") + " – Snowflake";
     }
 
     // ---------- settings-driven chrome ----------
@@ -580,6 +582,7 @@ public sealed partial class MainWindow : Window
         ApplyTitleBar();
         UpdateTabBadge();
         TitleBar.SetOpacity(this, Services.Settings.Int("windowOpacity"));
+        foreach (var tt in tabs) StyleHeader(tt);
         var S = Services.Settings;
         Topmost = S.Bool("alwaysOnTop");
         starB.Visibility = S.Bool("hideBookmarkButton") ? Visibility.Collapsed : Visibility.Visible;
@@ -604,7 +607,6 @@ public sealed partial class MainWindow : Window
         RebuildBookmarks();
         foreach (var t in tabs) { _ = t.ApplyScriptsAsync(); Refresh(t); }
         UpdateChrome(false);
-        if (isTor) ApplyTorChrome();
     }
 
     // ---------- settings that need a little native help ----------
@@ -729,7 +731,6 @@ public sealed partial class MainWindow : Window
     void RebuildBookmarks()
     {
         bookmarksBar.Children.Clear();
-        if (isTor) { bookmarksWrap.Visibility = Visibility.Collapsed; return; }     // also keeps favicon fetches off the direct network
         bool show = Services.Settings.Bool("showBookmarksBar") && Services.Bookmarks.All.Count > 0;
         bookmarksWrap.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         if (!show) return;
@@ -764,16 +765,17 @@ public sealed partial class MainWindow : Window
     public bool HandleShortcut(Key key, bool ctrl, bool shift, bool alt)
     {
         if (ctrl && alt && key == Key.H) { Panic(); return true; }
+        if (HandleExtraShortcut(key, ctrl, shift, alt)) return true;
         if (ctrl && !alt)
         {
             if (key >= Key.D1 && key <= Key.D8) { int i = key - Key.D1; if (i < tabs.Count) Activate(tabs[i]); return true; }
             switch (key)
             {
                 case Key.T: if (shift) ReopenClosed(); else NewTab(); return true;
-                case Key.W: if (active != null) CloseTab(active); return true;
+                case Key.W: if (active != null) UserClose(active); return true;
                 case Key.N when shift: NewTab(null, true); return true;
                 case Key.L: address.Focus(); address.SelectAll(); return true;
-                case Key.D: if (!isTor) ToggleBookmark(); return true;
+                case Key.D: ToggleBookmark(); return true;
                 case Key.R: active?.Reload(); return true;
                 case Key.Tab: Cycle(shift ? -1 : 1); return true;
                 case Key.PageDown: Cycle(1); return true;
@@ -790,7 +792,6 @@ public sealed partial class MainWindow : Window
         {
             switch (key)
             {
-                case Key.N when shift: OpenTorWindow(); return true;     // Ctrl+Shift+N is taken by "New private tab"
                 case Key.Left: active?.GoBack(); return true;
                 case Key.Right: active?.GoForward(); return true;
                 case Key.D: address.Focus(); address.SelectAll(); return true;
@@ -843,7 +844,7 @@ public sealed partial class MainWindow : Window
     // ---------- persistence ----------
     void SaveSession()
     {
-        if (isTor || tabs.Count == 0) return;     // a Tor window must never overwrite the normal session
+        if (tabs.Count == 0) return;
         var s = new SessionState();
         foreach (var t in tabs.Where(t => !t.IsPrivate && t.Url.Length > 0))
         {
@@ -855,12 +856,10 @@ public sealed partial class MainWindow : Window
 
     void OnClosing(object sender, System.ComponentModel.CancelEventArgs e)
     {
-        if (isTor) { TorOnClosing(); return; }
         if (Services.Settings.Bool("confirmCloseWindow") || (Services.Settings.Bool("confirmQuit")))
-            if (MessageBox.Show("Close Veil?", "Veil", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) { e.Cancel = true; return; }
+            if (MessageBox.Show("Close Snowflake?", "Snowflake", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) { e.Cancel = true; return; }
         if (Services.Downloads.HasActive &&
-            MessageBox.Show("A download is still running. Quit anyway?", "Veil", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) { e.Cancel = true; return; }
-        CloseAllTorWindows();       // the app exits with this window; Tor windows go first so their data is wiped
+            MessageBox.Show("A download is still running. Quit anyway?", "Snowflake", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) { e.Cancel = true; return; }
         SaveSession();
         var rb = RestoreBounds;
         Services.Window.Value = new WindowBounds { Left = rb.Left, Top = rb.Top, Width = rb.Width, Height = rb.Height, Maximized = WindowState == WindowState.Maximized };

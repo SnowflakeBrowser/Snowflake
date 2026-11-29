@@ -20,7 +20,7 @@ public static class Program
         catch { }
         if (Interlocked.Increment(ref shown) <= 3)
         {
-            try { MessageBox.Show(where + ":\n\n" + ex, "Veil error"); } catch { }
+            try { MessageBox.Show(where + ":\n\n" + ex, "Snowflake error"); } catch { }
         }
     }
 
@@ -39,7 +39,7 @@ public static class Program
         using var mutex = new Mutex(true, @"Local\Veil.Browser.SingleInstance", out bool first);
         if (!first)
         {
-            // Another Veil is already running: hand it the link and exit.
+            // Another Snowflake is already running: hand it the link and exit.
             try
             {
                 using var c = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
@@ -52,14 +52,7 @@ public static class Program
         }
 
         Services.Init();
-        Task.Run(() => Veil.Tor.TorBrowserEnv.CleanStale(null));     // leftovers of a Tor window that was killed
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
-        app.Exit += (s, e) =>
-        {
-            // Tor windows are closed with the main window; make sure tor.exe is gone and no Tor session data is left behind.
-            Veil.Tor.TorManager.Instance.Shutdown();
-            Veil.Tor.TorBrowserEnv.DeleteAllNow();
-        };
         app.DispatcherUnhandledException += (s, e) =>
         {
             Report("Error", e.Exception);

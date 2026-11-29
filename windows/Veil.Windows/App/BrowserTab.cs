@@ -9,7 +9,6 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Microsoft.Web.WebView2.Core;
 using Veil.Core;
-using Veil.Tor;
 
 namespace Veil;
 
@@ -35,8 +34,6 @@ public sealed class BrowserTab
     public string PendingUrl;
     public DateTime LastActive = DateTime.Now;
     public bool IsPopup;                    // created for window.open: the engine navigates it, we must not
-    public bool IsTor => win.IsTor;         // lives in a Tor window: Tor environment, no persistence, no bridge
-    CoreWebView2Environment env;            // the environment this tab was created in (Services.Env, or the Tor one)
     public Border Header;                   // tab strip item (built by MainWindow)
     public event Action Changed;
 
@@ -65,6 +62,24 @@ public sealed class BrowserTab
     public bool CanGoForward => Core != null && Core.CanGoForward;
     void Raise() => Changed?.Invoke();
 
+    /// Websites must ask before showing notifications. Sites on the allowed (or keep-running) list may, blocked sites never,
+    /// anything new asks once and is remembered in Settings.
+    bool NotificationsAllowed(string host)
+    {
+        var S = Services.Settings;
+        if (!S.Bool("siteNotifications") || IsPrivate || string.IsNullOrEmpty(host)) return false;
+        if (BackgroundSites.Matches(host, S.List("notificationSites")) || BackgroundSites.Matches(host, S.List("backgroundSites"))) return true;
+        if (BackgroundSites.Matches(host, S.List("notificationBlocked"))) return false;
+        bool allow = MessageBox.Show("Allow “" + host + "” to show notifications?\n\nAllowed sites can show Windows notifications. You can change this later in Settings.",
+                                     "Snowflake", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+        var key = allow ? "notificationSites" : "notificationBlocked";
+        var list = S.List(key);
+        list.Add(host);
+        S.Set(key, new JsonArray(list.Select(x => (JsonNode)JsonValue.Create(x)).ToArray()));
+        Services.Notify();
+        return allow;
+    }
+
     /// Small trace file (%APPDATA%\Veil\debug.log) so problems loading Veil's own pages can be found.
     public static void Dbg(string msg)
     {
@@ -79,8 +94,6 @@ public sealed class BrowserTab
         catch { }
     }
     static void Later(Action a) => Application.Current.Dispatcher.BeginInvoke(a);
-    /// Debug trace for normal tabs. Tor tabs never write anything about their browsing to disk.
-    void D(string msg) { if (!IsTor) Dbg(msg); }
 
     public void Navigate(string url)
     {
@@ -105,12 +118,10 @@ public sealed class BrowserTab
         Host.UpdateLayout();
         var hwnd = await Host.HandleReady;
         await Services.Blocker.Ready;
-        // Tor tabs use the Tor environment (proxied, throw-away folder) and their window's own in-private profile.
-        env = IsTor ? await win.TorEnvTask : Services.Env;
-        var opts = env.CreateCoreWebView2ControllerOptions();
-        opts.ProfileName = IsTor ? win.TorProfileName : IsPrivate ? "VeilPrivate" : "Default";
+        var opts = Services.Env.CreateCoreWebView2ControllerOptions();
+        opts.ProfileName = IsPrivate ? "VeilPrivate" : "Default";
         opts.IsInPrivateModeEnabled = IsPrivate;
-        var controller = await env.CreateCoreWebView2ControllerAsync(hwnd, opts);
+        var controller = await Services.Env.CreateCoreWebView2ControllerAsync(hwnd, opts);
         Host.Controller = controller;
         Core = controller.CoreWebView2;
         var dpi = VisualTreeHelper.GetDpi(Host);
@@ -124,16 +135,10 @@ public sealed class BrowserTab
         st.IsGeneralAutofillEnabled = false;
         st.IsPasswordAutosaveEnabled = false;
         st.AreDevToolsEnabled = Services.Settings.Bool("developerTools");
-        if (IsTor)
-        {
-            // SmartScreen would send the addresses you visit to Microsoft; keep Tor browsing between you and Tor.
-            try { st.IsReputationCheckingRequired = false; } catch { }
-            try { st.IsGeneralAutofillEnabled = false; st.IsPasswordAutosaveEnabled = false; } catch { }
-        }
         ApplyCookieMode();
         Core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
-        try { Core.AddWebResourceRequestedFilter("veil://*", CoreWebView2WebResourceContext.All); } catch (Exception ex) { D("veil filter: " + ex.Message); }
-        D("tab created, scheme filter added");
+        try { Core.AddWebResourceRequestedFilter("veil://*", CoreWebView2WebResourceContext.All); } catch (Exception ex) { Dbg("veil filter: " + ex.Message); }
+        Dbg("tab created, scheme filter added");
         Wire(controller);
         await ApplyScriptsAsync();
 
@@ -180,10 +185,17 @@ public sealed class BrowserTab
                       (S.Bool("sendGPC") ? "try{Object.defineProperty(Navigator.prototype,'globalPrivacyControl',{get:()=>true,configurable:true});}catch(e){}" : "") +
                       "})();");
             if (S.Bool("fingerprintProtection")) await Add(Res.Text("fingerprint.js"));
+            if (S.Bool("videoShortcuts")) await Add(Res.Text("videokeys.js"));
+            if (S.Bool("adBlocking") && S.Bool("youtubeAds")) await Add(Res.Text("youtubeads.js"));
 
             if (S.Bool("opsecWebRTC") || S.Bool("opsecBeacons") || S.Bool("opsecReferrer") || S.Bool("opsecHardware"))
             {
-                var cfg = new JsonObject { ["webrtc"] = S.Bool("opsecWebRTC"), ["beacons"] = S.Bool("opsecBeacons"), ["referrer"] = S.Bool("opsecReferrer"), ["hardware"] = S.Bool("opsecHardware") };
+                var cfg = new JsonObject
+                {
+                    ["webrtc"] = S.Bool("opsecWebRTC"), ["beacons"] = S.Bool("opsecBeacons"), ["referrer"] = S.Bool("opsecReferrer"), ["hardware"] = S.Bool("opsecHardware"),
+                    ["allow"] = new JsonArray(S.List("webRTCSites").Select(x => (JsonNode)JsonValue.Create(x)).ToArray()),          // sites where calls may use WebRTC
+                    ["relaxed"] = new JsonArray(Services.Allowlist.All.Select(x => (JsonNode)JsonValue.Create(x)).ToArray()),       // sites where the shield button is off
+                };
                 await Add(Res.Text("opsec.js").Replace("__CONFIG__", cfg.ToJsonString()));
             }
 
@@ -248,29 +260,41 @@ public sealed class BrowserTab
     void Wire(CoreWebView2Controller controller)
     {
         Core.WebResourceRequested += OnRequest;
+        Core.ContainsFullScreenElementChanged += (s, e) => win.PageFullscreenChanged(this, Core.ContainsFullScreenElement);
+        controller.GotFocus += (s, e) => win.PaneFocused(this);
+        Core.ContextMenuRequested += (s, e) =>
+        {
+            try
+            {
+                var target = e.ContextMenuTarget;
+                int pos = 0;
+                if (target.HasLinkUri)
+                {
+                    var link = target.LinkUri;
+                    var item = Services.Env.CreateContextMenuItem("Open link in private tab", null, CoreWebView2ContextMenuItemKind.Command);
+                    item.CustomItemSelected += (a, b) => win.NewTab(link, true, true, this);
+                    e.MenuItems.Insert(pos++, item);
+                }
+                if (target.HasSelection && !string.IsNullOrWhiteSpace(target.SelectionText))
+                {
+                    var text = target.SelectionText.Trim();
+                    var shown = text.Length > 28 ? text.Substring(0, 27) + "…" : text;
+                    var tpl = SearchEngines.Template(Services.Settings.Str("searchEngine"));
+                    var item = Services.Env.CreateContextMenuItem("Search the web for \"" + shown + "\"", null, CoreWebView2ContextMenuItemKind.Command);
+                    item.CustomItemSelected += (a, b) => win.NewTab(tpl.Replace("%s", Uri.EscapeDataString(text)), IsPrivate, true, this);
+                    e.MenuItems.Insert(pos++, item);
+                }
+            }
+            catch { }
+        };
 
         Core.NavigationStarting += (s, e) =>
         {
             var uri = e.Uri;
-            D("NavigationStarting " + uri);
-            if (IsTor)
-            {
-                // Fail closed: nothing loads unless Tor is verified and connected right now.
-                if (!win.TorAllows(uri)) { e.Cancel = true; return; }
-                if (uri.StartsWith("veil://", StringComparison.OrdinalIgnoreCase))
-                {
-                    var vh = Uri.TryCreate(uri, UriKind.Absolute, out var tu) ? tu.Host.ToLowerInvariant() : "";
-                    e.Cancel = true;
-                    Url = uri.TrimEnd('/');
-                    var page = vh == "newtab" ? TorPages.NewTab() : TorPages.Unavailable();
-                    Later(() => Core.NavigateToString(page));
-                    Raise();
-                    return;
-                }
-            }
+            Dbg("NavigationStarting " + uri);
             if (uri.StartsWith("veil://", StringComparison.OrdinalIgnoreCase) && !uri.StartsWith("veil://insecure", StringComparison.OrdinalIgnoreCase))
             {
-                // Veil's own pages are drawn directly (no custom scheme needed), so they always show up.
+                // Snowflake's own pages are drawn directly (no custom scheme needed), so they always show up.
                 var vhost = Uri.TryCreate(uri, UriKind.Absolute, out var vuri) ? vuri.Host.ToLowerInvariant() : "";
                 var vpage = Pages.Html(vhost);   // the same start page and settings pages as the Mac version
                 if (vpage != null)
@@ -296,8 +320,7 @@ public sealed class BrowserTab
                 if (cleaned != null) { e.Cancel = true; Later(() => Core.Navigate(cleaned)); return; }
             }
             if (uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && Services.Settings.Bool("httpsUpgrade")
-                && Uri.TryCreate(uri, UriKind.Absolute, out var hu) && !UrlResolver.IsLocalHost(hu.Host) && !Services.InsecureOk.Contains(hu.Host)
-                && !(IsTor && hu.Host.EndsWith(".onion", StringComparison.OrdinalIgnoreCase)))
+                && Uri.TryCreate(uri, UriKind.Absolute, out var hu) && !UrlResolver.IsLocalHost(hu.Host) && !Services.InsecureOk.Contains(hu.Host))
             {
                 var https = "https://" + uri.Substring(7);
                 e.Cancel = true;
@@ -325,7 +348,7 @@ public sealed class BrowserTab
         Core.NavigationCompleted += (s, e) =>
         {
             Loading = false;
-            D("NavigationCompleted ok=" + e.IsSuccess + " status=" + e.WebErrorStatus + " source=" + Core.Source);
+            Dbg("NavigationCompleted ok=" + e.IsSuccess + " status=" + e.WebErrorStatus + " source=" + Core.Source);
             if (!e.IsSuccess)
             {
                 if (pendingUpgrade is { } up && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
@@ -333,7 +356,7 @@ public sealed class BrowserTab
                     pendingUpgrade = null;
                     ErrorUrl = up.http;
                     Core.NavigateToString(Pages.ErrorHtml("This site doesn’t support a secure connection",
-                        "Veil tried https:// first and it didn’t work. You can continue over http, but anything you send can be read by others on the network.",
+                        "Snowflake tried https:// first and it didn’t work. You can continue over http, but anything you send can be read by others on the network.",
                         up.http, up.http));
                 }
             }
@@ -376,10 +399,9 @@ public sealed class BrowserTab
             catch { }
         };
         Core.IsDocumentPlayingAudioChanged += (s, e) => { Audible = Core.IsDocumentPlayingAudio; Raise(); };
-        Core.ContainsFullScreenElementChanged += (s, e) => win.SetFullscreen(Core.ContainsFullScreenElement);
         Core.WindowCloseRequested += (s, e) => win.CloseTab(this);
-        Core.DownloadStarting += (s, e) => { if (!IsTor) Services.Downloads.Attach(e); };   // Tor: WebView2's own (in-memory) download UI
-        Core.ProcessFailed += (s, e) => D("ProcessFailed " + e.ProcessFailedKind + " " + e.Reason);
+        Core.DownloadStarting += (s, e) => Services.Downloads.Attach(e);
+        Core.ProcessFailed += (s, e) => Dbg("ProcessFailed " + e.ProcessFailedKind + " " + e.Reason);
 
         Core.NewWindowRequested += async (s, e) =>
         {
@@ -387,7 +409,7 @@ public sealed class BrowserTab
             var d = e.GetDeferral();
             try
             {
-                var t = await win.CreatePopupTabAsync(IsPrivate);
+                var t = await win.CreatePopupTabAsync(IsPrivate, this);
                 e.NewWindow = t.Core;
                 e.Handled = true;
             }
@@ -397,7 +419,11 @@ public sealed class BrowserTab
 
         Core.PermissionRequested += (s, e) =>
         {
-            if (IsTor) { e.State = CoreWebView2PermissionState.Deny; return; }
+            if (e.PermissionKind == CoreWebView2PermissionKind.Notifications)
+            {
+                e.State = NotificationsAllowed(UrlResolver.HostOf(e.Uri)) ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
+                return;
+            }
             string k = e.PermissionKind == CoreWebView2PermissionKind.Microphone ? "microphone"
                      : e.PermissionKind == CoreWebView2PermissionKind.Camera ? "camera" : null;
             if (k == null) return;
@@ -405,15 +431,14 @@ public sealed class BrowserTab
             var host = UrlResolver.HostOf(e.Uri);
             var prev = Services.Permissions.Get(host, k);
             if (prev.HasValue) { e.State = prev.Value ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny; return; }
-            bool ok = MessageBox.Show($"Allow {host} to use your {k}?", "Veil", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+            bool ok = MessageBox.Show($"Allow {host} to use your {k}?", "Snowflake", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
             if (!IsPrivate) Services.Permissions.Set(host, k, ok);
             e.State = ok ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
         };
 
         Core.WebMessageReceived += async (s, e) =>
         {
-            if (IsTor) return;      // Tor windows never talk to Veil's settings / history bridge
-            D("WebMessage from " + e.Source);
+            Dbg("WebMessage from " + e.Source);
             // Only Veil's own pages may use the bridge: either served from veil://, or drawn directly while this tab is showing a veil:// page.
             var origin = e.Source ?? "";
             bool ours = origin.StartsWith("veil://", StringComparison.OrdinalIgnoreCase)
@@ -428,7 +453,7 @@ public sealed class BrowserTab
                 var cmd = root.GetProperty("cmd").GetString();
                 var args = root.TryGetProperty("args", out var a) ? a : default;
                 JsonNode result = null;
-                try { result = await Bridge.Handle(this, cmd, args); } catch (Exception bex) { D("Bridge " + cmd + " failed: " + bex); }
+                try { result = await Bridge.Handle(this, cmd, args); } catch (Exception bex) { Dbg("Bridge " + cmd + " failed: " + bex); }
                 Core.PostWebMessageAsJson(new JsonObject { ["id"] = id, ["result"] = result }.ToJsonString());
             }
             catch { }
@@ -445,30 +470,20 @@ public sealed class BrowserTab
     void OnRequest(object sender, CoreWebView2WebResourceRequestedEventArgs e)
     {
         var uri = e.Request.Uri;
-        var rEnv = env ?? Services.Env;
-        if (IsTor && !win.TorUsable
-            && (uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-                || uri.StartsWith("ws://", StringComparison.OrdinalIgnoreCase) || uri.StartsWith("wss://", StringComparison.OrdinalIgnoreCase))
-            && !win.TorAllows(uri))
-        {
-            // Kill switch #2 (the first is the dead proxy): while Tor is not verified/connected, no subresource goes out.
-            e.Response = rEnv.CreateWebResourceResponse(null, 503, "Tor not connected", "");
-            return;
-        }
         if (uri.StartsWith("veil://", StringComparison.OrdinalIgnoreCase))
         {
-            D("Request " + uri);
+            Dbg("Request " + uri);
             string html;
             try { html = Uri.TryCreate(uri, UriKind.Absolute, out var u) ? Pages.Html(u.Host) : null; }
             catch (Exception ex)
             {
                 // Show the problem instead of a blank page.
-                html = "<!doctype html><meta charset=utf-8><body style=\"font:14px Segoe UI,sans-serif;padding:24px;color:#ddd;background:#17171a\"><h2>Veil page error</h2><pre style=\"white-space:pre-wrap\">"
+                html = "<!doctype html><meta charset=utf-8><body style=\"font:14px Segoe UI,sans-serif;padding:24px;color:#ddd;background:#17171a\"><h2>Snowflake page error</h2><pre style=\"white-space:pre-wrap\">"
                        + Pages.Escape(ex.ToString()) + "</pre>";
             }
-            D("Serving " + uri + " bytes=" + (html == null ? -1 : html.Length));
-            if (html == null) { e.Response = rEnv.CreateWebResourceResponse(null, 404, "Not Found", ""); return; }
-            e.Response = rEnv.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(html)), 200, "OK",
+            Dbg("Serving " + uri + " bytes=" + (html == null ? -1 : html.Length));
+            if (html == null) { e.Response = Services.Env.CreateWebResourceResponse(null, 404, "Not Found", ""); return; }
+            e.Response = Services.Env.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(html)), 200, "OK",
                 "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Security-Policy: " + Pages.Csp);
             return;
         }
@@ -477,7 +492,7 @@ public sealed class BrowserTab
         var ctx = e.ResourceContext;
         if (ctx == CoreWebView2WebResourceContext.Document) return;
         if (Services.Blocker.ShouldBlock(uri, UrlResolver.HostOf(Url), MapType(ctx)))
-            e.Response = rEnv.CreateWebResourceResponse(null, 403, "Blocked", "");
+            e.Response = Services.Env.CreateWebResourceResponse(null, 403, "Blocked", "");
     }
 
     public void Dispose(Grid content)

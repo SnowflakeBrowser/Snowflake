@@ -21,7 +21,7 @@ public static class Pages
         return $@"<!doctype html><html><head><meta charset=""utf-8"">
 <meta name=""viewport"" content=""width=device-width,initial-scale=1"">
 <meta http-equiv=""Content-Security-Policy"" content=""{Csp}"">
-<meta name=""color-scheme"" content=""dark light""><title>Veil</title>
+<meta name=""color-scheme"" content=""dark light""><title>Snowflake</title>
 <style>{Css}</style></head>
 <body data-page=""{name}""><div id=""app""></div><script>{Script}</script></body></html>";
     }
