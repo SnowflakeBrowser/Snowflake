@@ -5,14 +5,101 @@ public static class Autocomplete
 {
     public static readonly string[] PopularHosts =
     {
-        "youtube.com", "google.com", "github.com", "reddit.com", "wikipedia.org", "amazon.com", "netflix.com", "twitch.tv",
-        "twitter.com", "x.com", "facebook.com", "instagram.com", "linkedin.com", "whatsapp.com", "discord.com", "spotify.com",
-        "stackoverflow.com", "microsoft.com", "apple.com", "duckduckgo.com", "bing.com", "yahoo.com", "ebay.com", "imdb.com",
-        "pinterest.com", "tiktok.com", "paypal.com", "openai.com", "claude.ai", "chatgpt.com", "gmail.com", "outlook.com",
-        "drive.google.com", "maps.google.com", "translate.google.com", "docs.google.com", "news.ycombinator.com", "medium.com",
-        "bbc.com", "cnn.com", "nytimes.com", "theguardian.com", "steampowered.com", "roblox.com", "epicgames.com", "wikihow.com",
-        "dropbox.com", "notion.so", "figma.com", "canva.com", "zoom.us", "slack.com", "adobe.com", "cloudflare.com",
+        "youtube.com",
+        "google.com",
+        "github.com",
+        "reddit.com",
+        "wikipedia.org",
+        "amazon.com",
+        "x.com",
+        "facebook.com",
+        "instagram.com",
+        "netflix.com",
+        "twitch.tv",
+        "linkedin.com",
+        "stackoverflow.com",
+        "duckduckgo.com",
+        "spotify.com",
+        "discord.com",
+        "apple.com",
+        "microsoft.com",
+        "openai.com",
+        "anthropic.com",
+        "proton.me",
+        "whatsapp.com",
+        "pinterest.com",
+        "ebay.com",
+        "paypal.com",
+        "tiktok.com",
+        "gmail.com",
+        "maps.google.com",
+        "disneyplus.com",
+        "docs.google.com",
+        "drive.google.com",
+        "mail.google.com",
+        "outlook.com",
+        "office.com",
+        "bing.com",
+        "yahoo.com",
+        "twitter.com",
+        "medium.com",
+        "notion.so",
+        "figma.com",
+        "slack.com",
+        "zoom.us",
+        "dropbox.com",
+        "cloudflare.com",
+        "nytimes.com",
+        "bbc.com",
+        "cnn.com",
+        "imdb.com",
+        "roblox.com",
+        "steampowered.com",
+        "epicgames.com",
+        "hulu.com",
+        "primevideo.com",
+        "aliexpress.com",
+        "walmart.com",
+        "target.com",
+        "bestbuy.com",
+        "etsy.com",
+        "craigslist.org",
+        "quora.com",
+        "tumblr.com",
+        "vimeo.com",
+        "soundcloud.com",
+        "music.youtube.com",
+        "translate.google.com",
+        "chatgpt.com",
+        "claude.ai",
+        "gemini.google.com",
+        "telegram.org",
+        "signal.org",
+        "gitlab.com",
+        "npmjs.com",
+        "icloud.com",
+        "crunchyroll.com",
+        "namecheap.com",
+        "canva.com",
+        "trello.com",
+        "asana.com",
     };
+
+    /// The full text the address bar should show for what was typed ("you" becomes "youtube.com"), or null.
+    /// `hosts` are the person's most visited sites (best first); they win over the popular list.
+    public static string Completion(string typed, IList<string> hosts)
+    {
+        if (string.IsNullOrEmpty(typed) || typed.Length > 64) return null;
+        var lower = typed.ToLowerInvariant();
+        foreach (var c in lower)
+            if (char.IsWhiteSpace(c) || c == '/' || c == ':' || c == '?' || c == '#' || c == '@') return null;
+        var stripped = lower.StartsWith("www.") ? lower.Substring(4) : lower;
+        if (stripped.Length == 0) return null;
+        foreach (var candidate in (hosts ?? new List<string>()).Concat(PopularHosts))
+            if (candidate.Length > stripped.Length && candidate.StartsWith(stripped, StringComparison.Ordinal))
+                return typed + candidate.Substring(stripped.Length);
+        return null;
+    }
 
     public static string BareHost(string host)
     {

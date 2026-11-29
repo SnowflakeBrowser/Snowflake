@@ -6,7 +6,7 @@ public sealed class Blocker
 {
     public static readonly FilterListSource[] Sources =
     {
-        new("builtin", "Veil essentials", "Built-in ad and tracker domains. Works offline.", null, true),
+        new("builtin", "Snowflake essentials", "Built-in ad and tracker domains. Works offline.", null, true),
         new("easylist", "EasyList", "Ads on most websites.", "https://easylist.to/easylist/easylist.txt", true),
         new("easyprivacy", "EasyPrivacy", "Trackers and analytics.", "https://easylist.to/easylist/easyprivacy.txt", true),
         new("ubo-filters", "uBlock Origin filters", "uBlock Origin's own ad rules (network and element-hiding parts).", "https://ublockorigin.github.io/uAssets/filters/filters.txt", true),
@@ -30,6 +30,9 @@ public sealed class Blocker
 ||googlesyndication.com^
 ||googleadservices.com^
 ||adservice.google.com^
+||youtube.com/pagead/
+||youtube.com/api/stats/ads
+||youtube.com/get_midroll_
 ||google-analytics.com^
 ||analytics.google.com^
 ||amazon-adsystem.com^
@@ -65,6 +68,7 @@ public sealed class Blocker
 ##[id^=""google_ads_iframe""]
 ";
 
+    /// Parses all enabled lists on a background thread. Tabs wait on Ready so the first load is never unblocked.
     static void Log(string where, Exception ex)
     {
         try { File.AppendAllText(System.IO.Path.Combine(Paths.DataDir, "error.log"), DateTime.Now + " [" + where + "]\n" + ex + "\n\n"); } catch { }
@@ -103,7 +107,7 @@ public sealed class Blocker
     {
         var updated = new List<string>(); var failed = new List<string>();
         using var http = new HttpClient(new HttpClientHandler { UseCookies = false }) { Timeout = TimeSpan.FromSeconds(60) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("Veil/0.1");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("Snowflake/0.1");
         foreach (var s in Sources.Where(x => x.Url != null && IsEnabled(x)))
         {
             try
@@ -129,11 +133,17 @@ public sealed class Blocker
     }
 
     /// Called for each sub-resource request.
+    public static bool IsYouTube(string host)
+    {
+        var h = (host ?? "").ToLowerInvariant();
+        return h == "youtube.com" || h.EndsWith(".youtube.com") || h == "youtube-nocookie.com" || h.EndsWith(".youtube-nocookie.com");
+    }
+
     public bool ShouldBlock(string url, string pageHost, RT type)
     {
         var e = engine;
         if (e == null || !Services.Settings.Bool("adBlocking")) return false;
-        if (Services.Allowlist.Contains(pageHost)) return false;
+        if (IsYouTube(pageHost) || Services.Allowlist.Contains(pageHost)) return false;      // YouTube refuses to play when it sees a blocker: its ads are removed inside the page instead
         return e.ShouldBlock(url, pageHost, type);
     }
 }
