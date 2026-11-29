@@ -14,7 +14,7 @@ static class Theme
     // dark accent, light accent (same colours as the start page and settings)
     static readonly Dictionary<string, (string dark, string light)> Accents = new()
     {
-        ["mist"] = ("#8fb3c9", "#3d6c8a"), ["coral"] = ("#f0907d", "#c4503a"), ["mint"] = ("#6fd0a8", "#26896a"),
+        ["snow"] = ("#6ec1ff", "#2b8de0"), ["mist"] = ("#8fb3c9", "#3d6c8a"), ["coral"] = ("#f0907d", "#c4503a"), ["mint"] = ("#6fd0a8", "#26896a"),
         ["violet"] = ("#ab94f5", "#6f52c9"), ["amber"] = ("#e8b058", "#a8700f"), ["pink"] = ("#f48fbe", "#be3c78"),
         ["sky"] = ("#64b5f6", "#1976d2"), ["lime"] = ("#aad65c", "#628c14"), ["crimson"] = ("#e8646e", "#b02838"),
     };
@@ -92,7 +92,7 @@ static class Theme
         r["TabClear"] = Brushes.Transparent;
         r["TabIdle"] = Solid(dark ? Alpha(0x09, 255) : Alpha(0x08, 0));
         r["TabHover"] = Solid(dark ? Alpha(0x14, 255) : Alpha(0x0F, 0));
-        var accent = Accents.TryGetValue(Services.Settings.Str("accent") ?? "", out var a) ? a : Accents["mist"];
+        var accent = Accents.TryGetValue(Services.Settings.Str("accent") ?? "", out var a) ? a : Accents["snow"];
         r["Accent"] = Solid(HexColor(dark ? accent.dark : accent.light));
     }
 }
@@ -127,19 +127,22 @@ public sealed partial class MainWindow : Window
     readonly Border bookmarksWrap = new();
     readonly Grid chrome = new();
     readonly Grid rootGrid = new();
+    readonly Grid captionRow = new();
+    System.Windows.Shell.WindowChrome captionChrome;
     bool fullscreen; WindowState prevState; WindowStyle prevStyle;
 
     public MainWindow(string startUrl)
     {
         Current = this;
         startupUrl = startUrl;
-        Title = "Veil";
+        Title = "Snowflake";
         MinWidth = 520; MinHeight = 360;
         Theme.Apply();
         SetResourceReference(BackgroundProperty, "Bg");
 
         newTabBtn = Btn("\uE710", "New tab (Ctrl+T)", () => NewTab());
         newTabBtn.Margin = new Thickness(2, 0, 0, 4);
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(newTabBtn, true);
         tabScroll.Content = tabStrip;
         tabScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
         tabScroll.SizeChanged += (_, __) => FitTabs();
@@ -159,7 +162,32 @@ public sealed partial class MainWindow : Window
 
         topWrap.Padding = new Thickness(8, 6, 8, 0);
         topWrap.SetResourceReference(Border.BackgroundProperty, "Bar");
-        Grid.SetRow(topWrap, 0); chrome.Children.Add(topWrap);
+        // Title bar: tabs on the left, window buttons in the corner (like Chrome). The system title bar is switched off.
+        captionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        captionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        captionRow.SetResourceReference(Panel.BackgroundProperty, "Bar");
+        Grid.SetColumn(topWrap, 0);
+        captionRow.Children.Add(topWrap);
+        var winButtons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(winButtons, true);
+        winButtons.Children.Add(CaptionButton("\uE921", "Minimize", () => WindowState = WindowState.Minimized, false, false));
+        winButtons.Children.Add(CaptionButton("\uE922", "Maximize", () => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized, false, true));
+        winButtons.Children.Add(CaptionButton("\uE8BB", "Close", () => Close(), true, false));
+        Grid.SetColumn(winButtons, 1);
+        captionRow.Children.Add(winButtons);
+        Grid.SetRow(captionRow, 0); chrome.Children.Add(captionRow);
+        captionChrome = new System.Windows.Shell.WindowChrome
+        {
+            CaptionHeight = 42, ResizeBorderThickness = new Thickness(6), GlassFrameThickness = new Thickness(0),
+            UseAeroCaptionButtons = false, CornerRadius = new CornerRadius(0),
+        };
+        System.Windows.Shell.WindowChrome.SetWindowChrome(this, captionChrome);
+        StateChanged += (s, e) =>
+        {
+            UpdateCaptionButtons();
+            Dispatcher.BeginInvoke(new Action(FixMaximizedInset), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        };
+        SizeChanged += (s, e) => FixMaximizedInset();
 
         var toolbar = BuildToolbar();
         Grid.SetRow(toolbar, 1); chrome.Children.Add(toolbar);
@@ -185,6 +213,8 @@ public sealed partial class MainWindow : Window
         };
         Services.Changed += () => Dispatcher.BeginInvoke(new Action(OnServicesChanged));
         SourceInitialized += (s, e) => ApplyTitleBar();
+        PreviewMouseMove += (s, e) => OnTabDragMove(e);
+        PreviewMouseLeftButtonUp += (s, e) => EndTabDrag();
         PreviewMouseDown += (s, e) =>
         {
             if (!Services.Settings.Bool("mouseNavButtons")) return;
@@ -205,8 +235,8 @@ public sealed partial class MainWindow : Window
         try { await Services.InitEnvAsync(); }
         catch (Exception ex)
         {
-            if (MessageBox.Show("Veil could not start its browser engine.\n\n" + ex.Message +
-                                "\n\nIf this says the Microsoft WebView2 Runtime is missing, install it. Open the download page?", "Veil", MessageBoxButton.YesNo, MessageBoxImage.Error) == MessageBoxResult.Yes)
+            if (MessageBox.Show("Snowflake could not start its browser engine.\n\n" + ex.Message +
+                                "\n\nIf this says the Microsoft WebView2 Runtime is missing, install it. Open the download page?", "Snowflake", MessageBoxButton.YesNo, MessageBoxImage.Error) == MessageBoxResult.Yes)
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://developer.microsoft.com/microsoft-edge/webview2/") { UseShellExecute = true });
             Close();
             return;
@@ -240,9 +270,9 @@ public sealed partial class MainWindow : Window
     {
         if (Services.Settings.Bool("didOfferLists")) return;
         Services.Settings.Set("didOfferLists", System.Text.Json.Nodes.JsonValue.Create(true));
-        var r = MessageBox.Show("Veil can block ads and trackers using the public EasyList / uBlock Origin filter lists.\n\n" +
+        var r = MessageBox.Show("Snowflake can block ads and trackers using the public EasyList / uBlock Origin filter lists.\n\n" +
             "Downloading them contacts easylist.to and ublockorigin.github.io (no cookies, no identifiers). A small built-in list works offline.\n\n" +
-            "Download the lists now?", "Veil", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            "Download the lists now?", "Snowflake", MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (r == MessageBoxResult.Yes) _ = Services.Blocker.DownloadListsAsync();
     }
 
@@ -347,7 +377,7 @@ public sealed partial class MainWindow : Window
             MenuEntry.Item(t.Muted ? "Unmute tab" : "Mute tab", () => t.ToggleMute()),
             MenuEntry.Item("Copy address", () => { try { Clipboard.SetText(t.DisplayUrl); } catch { } }, "", t.Url.Length > 0),
             MenuEntry.Sep(),
-            MenuEntry.Item("Close tab", () => CloseTab(t), "Ctrl+W"),
+            MenuEntry.Item("Close tab", () => UserClose(t), "Ctrl+W"),
             MenuEntry.Item("Close other tabs", () => CloseOthers(t), "", tabs.Count > 1),
             MenuEntry.Item("Close tabs to the right", () => CloseRight(t), "", idx >= 0 && idx < tabs.Count - 1),
         });
@@ -412,6 +442,24 @@ public sealed partial class MainWindow : Window
 
     public BrowserTab NewTab(string url = null, bool isPrivate = false, bool activate = true, BrowserTab opener = null)
     {
+        if (!string.IsNullOrEmpty(url) && !isPrivate && heldTabs.Count > 0)
+        {
+            var held = TakeHeld(url);
+            if (held != null)
+            {
+                int hidx = tabs.Count;
+                if (opener != null && tabs.Contains(opener) && Services.Settings.Bool("linkTabsNextToOpener")) hidx = tabs.IndexOf(opener) + 1;
+                else if (Services.Settings.Bool("newTabNextToCurrent") && active != null && tabs.Contains(active)) hidx = tabs.IndexOf(active) + 1;
+                tabs.Insert(hidx, held);
+                tabStrip.Children.Insert(hidx, held.Header);
+                FitTabs();
+                UpdateTabBadge();
+                if (BackgroundSites.NeedsNavigation(held.Url, url)) held.Navigate(url);
+                Refresh(held);
+                if (activate) Activate(held);
+                return held;
+            }
+        }
         var t = new BrowserTab(this, isPrivate) { Url = url ?? UrlResolver.NewTab };
         t.PendingUrl = t.Url;
         t.Header = MakeHeader(t);
@@ -453,7 +501,7 @@ public sealed partial class MainWindow : Window
     async Task ShowAsync(BrowserTab t)
     {
         try { await t.EnsureCreatedAsync(content); }
-        catch (Exception ex) { MessageBox.Show("Could not create a browser view:\n" + ex.Message, "Veil"); return; }
+        catch (Exception ex) { MessageBox.Show("Could not create a browser view:\n" + ex.Message, "Snowflake"); return; }
         if (t.Host == null) return;
         t.Host.Visibility = PaneVisible(t, active) ? Visibility.Visible : Visibility.Collapsed;
         LayoutPanes();
@@ -471,7 +519,7 @@ public sealed partial class MainWindow : Window
         tabStrip.Children.Remove(t.Header);
         FitTabs();
         UpdateTabBadge();
-        t.Dispose(content);
+        if (!TryHold(t)) t.Dispose(content);
         if (tabs.Count == 0) { Close(); return; }
         if (active == t) Activate(tabs[Math.Min(i, tabs.Count - 1)]);
         else SaveSession();
@@ -484,7 +532,7 @@ public sealed partial class MainWindow : Window
             Fav = new Image { Width = 16, Height = 16, Margin = new Thickness(0, 0, 8, 0) },
             Title = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, FontSize = 12 },
             Audio = Btn("\uE767", "Mute / unmute tab", t.ToggleMute, 11),
-            Close = Btn("\uE711", "Close tab (Ctrl+W)", () => CloseTab(t), 9),
+            Close = Btn("\uE711", "Close tab (Ctrl+W)", () => UserClose(t), 9),
         };
         foreach (var b in new[] { p.Audio, p.Close }) { b.Width = 22; b.Height = 22; }
         p.Audio.Visibility = Visibility.Collapsed;
@@ -500,10 +548,11 @@ public sealed partial class MainWindow : Window
             Child = g, CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 0, 4, 0), Margin = new Thickness(2, 0, 2, 4),
             Height = 32, BorderThickness = new Thickness(1), Cursor = Cursors.Hand, Tag = p,
         };
-        b2.MouseLeftButtonDown += (s, e) => Activate(t);
-        b2.MouseDown += (s, e) => { if (e.ChangedButton == MouseButton.Middle) CloseTab(t); };
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(b2, true);
+        b2.MouseLeftButtonDown += (s, e) => { Activate(t); BeginTabDrag(t, e); };
+        b2.MouseDown += (s, e) => { if (e.ChangedButton == MouseButton.Middle) UserClose(t); };
         b2.MouseRightButtonUp += (s, e) => { ShowTabMenu(t); e.Handled = true; };
-        b2.MouseEnter += (s, e) => { if (t != active) b2.SetResourceReference(Border.BackgroundProperty, "TabHover"); };
+        b2.MouseEnter += (s, e) => { if (t != active) b2.SetResourceReference(Border.BackgroundProperty, "TabHover"); p.Close.Opacity = 1; p.Close.IsHitTestVisible = true; };
         b2.MouseLeave += (s, e) => StyleHeader(t);
         return b2;
     }
@@ -515,8 +564,15 @@ public sealed partial class MainWindow : Window
         var p = (Parts)t.Header.Tag;
         bool on = t == active;
         t.Header.SetResourceReference(Border.BackgroundProperty, on ? "TabActive" : "TabIdle");
-        t.Header.SetResourceReference(Border.BorderBrushProperty, on ? "Accent" : (Services.Settings.Bool("tabOutlines") ? "Line" : "TabClear"));
+        var S = Services.Settings;
+        bool outlined = S.Bool("tabBorders");
+        t.Header.SetResourceReference(Border.BorderBrushProperty, !outlined ? "TabClear" : (on ? "Accent" : "Line"));
+        var shape = S.Str("tabShape");
+        t.Header.CornerRadius = new CornerRadius(shape == "square" ? 3 : shape == "soft" ? 6 : 8);
         p.Title.SetResourceReference(TextBlock.ForegroundProperty, on ? "Text" : "Mute");
+        bool showClose = on || S.Bool("alwaysShowClose") || t.Header.IsMouseOver;
+        p.Close.Opacity = showClose ? 1 : 0;
+        p.Close.IsHitTestVisible = showClose;
     }
 
     void Refresh(BrowserTab t)
@@ -526,7 +582,7 @@ public sealed partial class MainWindow : Window
         p.Title.Text = (t.IsPrivate ? "🕶 " : "") + t.DisplayTitle;
         p.Fav.Source = t.Favicon;
         p.Audio.Content = t.Muted ? "\uE74F" : "\uE767";
-        p.Audio.Visibility = t.Audible || t.Muted ? Visibility.Visible : Visibility.Collapsed;
+        p.Audio.Visibility = (Services.Settings.Bool("audioIndicator") && t.Audible) || t.Muted ? Visibility.Visible : Visibility.Collapsed;
         StyleHeader(t);
         if (t == active) UpdateChrome(false);
         SaveSession();
@@ -536,7 +592,7 @@ public sealed partial class MainWindow : Window
     {
         if (active == null) return;
         var url = active.DisplayUrl;
-        if (force || !address.IsKeyboardFocusWithin) address.Text = UrlResolver.Display(url);
+        if (force || !address.IsKeyboardFocusWithin) address.Text = ShownAddress(url);
         backB.IsEnabled = active.CanGoBack;
         fwdB.IsEnabled = active.CanGoForward;
         reloadB.Content = active.Loading ? "\uE711" : "\uE72C";
@@ -545,7 +601,7 @@ public sealed partial class MainWindow : Window
         starB.SetResourceReference(Control.ForegroundProperty, web && Services.Bookmarks.Contains(active.Url) ? "Accent" : "Text");
         var host = UrlResolver.HostOf(active.Url);
         shieldB.Opacity = web && Services.Allowlist.Contains(host) ? 0.35 : 1.0;
-        Title = active.DisplayTitle + (active.IsPrivate ? " (Private)" : "") + " – Veil";
+        Title = active.DisplayTitle + (active.IsPrivate ? " (Private)" : "") + " – Snowflake";
     }
 
     // ---------- settings-driven chrome ----------
@@ -745,7 +801,7 @@ public sealed partial class MainWindow : Window
             switch (key)
             {
                 case Key.T: if (shift) ReopenClosed(); else NewTab(); return true;
-                case Key.W: if (active != null) CloseTab(active); return true;
+                case Key.W: if (active != null) UserClose(active); return true;
                 case Key.N when shift: NewTab(null, true); return true;
                 case Key.L: address.Focus(); address.SelectAll(); return true;
                 case Key.D: ToggleBookmark(); return true;
@@ -801,16 +857,21 @@ public sealed partial class MainWindow : Window
         if (on)
         {
             prevState = WindowState; prevStyle = WindowStyle;
+            System.Windows.Shell.WindowChrome.SetWindowChrome(this, null);
+            rootGrid.Margin = new Thickness(0);
             WindowStyle = WindowStyle.None; WindowState = WindowState.Normal; WindowState = WindowState.Maximized;
-            topWrap.Visibility = sideWrap.Visibility = Visibility.Collapsed;
+            captionRow.Visibility = sideWrap.Visibility = Visibility.Collapsed;
             chrome.RowDefinitions[1].Height = new GridLength(0);
             bookmarksWrap.Visibility = Visibility.Collapsed;
         }
         else
         {
             WindowStyle = prevStyle; WindowState = prevState;
+            System.Windows.Shell.WindowChrome.SetWindowChrome(this, captionChrome);
+            captionRow.Visibility = Visibility.Visible;
             chrome.RowDefinitions[1].Height = GridLength.Auto;
             OnServicesChanged();
+            Dispatcher.BeginInvoke(new Action(FixMaximizedInset), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         }
     }
 
@@ -830,9 +891,9 @@ public sealed partial class MainWindow : Window
     void OnClosing(object sender, System.ComponentModel.CancelEventArgs e)
     {
         if (Services.Settings.Bool("confirmCloseWindow") || (Services.Settings.Bool("confirmQuit")))
-            if (MessageBox.Show("Close Veil?", "Veil", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) { e.Cancel = true; return; }
+            if (MessageBox.Show("Close Snowflake?", "Snowflake", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) { e.Cancel = true; return; }
         if (Services.Downloads.HasActive &&
-            MessageBox.Show("A download is still running. Quit anyway?", "Veil", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) { e.Cancel = true; return; }
+            MessageBox.Show("A download is still running. Quit anyway?", "Snowflake", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) { e.Cancel = true; return; }
         SaveSession();
         var rb = RestoreBounds;
         Services.Window.Value = new WindowBounds { Left = rb.Left, Top = rb.Top, Width = rb.Width, Height = rb.Height, Maximized = WindowState == WindowState.Maximized };
