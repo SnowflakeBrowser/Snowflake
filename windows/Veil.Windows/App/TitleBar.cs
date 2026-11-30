@@ -36,6 +36,34 @@ static class TitleBar
         catch { }
     }
 
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public int dwFlags; }
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr hWnd, uint flags);
+    [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO info);
+
+    /// How far a maximized window sticks out past the usable screen area, in WPF units.
+    public static Thickness MaximizedOverhang(Window w)
+    {
+        try
+        {
+            var h = new WindowInteropHelper(w).Handle;
+            if (h == IntPtr.Zero || !GetWindowRect(h, out var wr)) return new Thickness(0);
+            var mon = MonitorFromWindow(h, 2);
+            var mi = new MONITORINFO { cbSize = Marshal.SizeOf(typeof(MONITORINFO)) };
+            if (!GetMonitorInfo(mon, ref mi)) return new Thickness(0);
+            double sx = 1, sy = 1;
+            var src = PresentationSource.FromVisual(w);
+            if (src != null && src.CompositionTarget != null) { sx = src.CompositionTarget.TransformFromDevice.M11; sy = src.CompositionTarget.TransformFromDevice.M22; }
+            double l = Math.Max(0, mi.rcWork.Left - wr.Left) * sx;
+            double t = Math.Max(0, mi.rcWork.Top - wr.Top) * sy;
+            double r = Math.Max(0, wr.Right - mi.rcWork.Right) * sx;
+            double b = Math.Max(0, wr.Bottom - mi.rcWork.Bottom) * sy;
+            return new Thickness(l, t, r, b);
+        }
+        catch { return new Thickness(0); }
+    }
+
     static int Bgr(Color c) => c.R | (c.G << 8) | (c.B << 16);
 
     public static void Apply(Window w, Color chrome, bool dark)

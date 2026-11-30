@@ -127,6 +127,8 @@ public sealed partial class MainWindow : Window
     readonly Border bookmarksWrap = new();
     readonly Grid chrome = new();
     readonly Grid rootGrid = new();
+    readonly Grid captionRow = new();
+    System.Windows.Shell.WindowChrome captionChrome;
     bool fullscreen; WindowState prevState; WindowStyle prevStyle;
 
     public MainWindow(string startUrl)
@@ -140,6 +142,7 @@ public sealed partial class MainWindow : Window
 
         newTabBtn = Btn("\uE710", "New tab (Ctrl+T)", () => NewTab());
         newTabBtn.Margin = new Thickness(2, 0, 0, 4);
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(newTabBtn, true);
         tabScroll.Content = tabStrip;
         tabScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
         tabScroll.SizeChanged += (_, __) => FitTabs();
@@ -159,7 +162,32 @@ public sealed partial class MainWindow : Window
 
         topWrap.Padding = new Thickness(8, 6, 8, 0);
         topWrap.SetResourceReference(Border.BackgroundProperty, "Bar");
-        Grid.SetRow(topWrap, 0); chrome.Children.Add(topWrap);
+        // Title bar: tabs on the left, window buttons in the corner (like Chrome). The system title bar is switched off.
+        captionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        captionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        captionRow.SetResourceReference(Panel.BackgroundProperty, "Bar");
+        Grid.SetColumn(topWrap, 0);
+        captionRow.Children.Add(topWrap);
+        var winButtons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(winButtons, true);
+        winButtons.Children.Add(CaptionButton("\uE921", "Minimize", () => WindowState = WindowState.Minimized, false, false));
+        winButtons.Children.Add(CaptionButton("\uE922", "Maximize", () => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized, false, true));
+        winButtons.Children.Add(CaptionButton("\uE8BB", "Close", () => Close(), true, false));
+        Grid.SetColumn(winButtons, 1);
+        captionRow.Children.Add(winButtons);
+        Grid.SetRow(captionRow, 0); chrome.Children.Add(captionRow);
+        captionChrome = new System.Windows.Shell.WindowChrome
+        {
+            CaptionHeight = 42, ResizeBorderThickness = new Thickness(6), GlassFrameThickness = new Thickness(0),
+            UseAeroCaptionButtons = false, CornerRadius = new CornerRadius(0),
+        };
+        System.Windows.Shell.WindowChrome.SetWindowChrome(this, captionChrome);
+        StateChanged += (s, e) =>
+        {
+            UpdateCaptionButtons();
+            Dispatcher.BeginInvoke(new Action(FixMaximizedInset), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        };
+        SizeChanged += (s, e) => FixMaximizedInset();
 
         var toolbar = BuildToolbar();
         Grid.SetRow(toolbar, 1); chrome.Children.Add(toolbar);
@@ -520,6 +548,7 @@ public sealed partial class MainWindow : Window
             Child = g, CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 0, 4, 0), Margin = new Thickness(2, 0, 2, 4),
             Height = 32, BorderThickness = new Thickness(1), Cursor = Cursors.Hand, Tag = p,
         };
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(b2, true);
         b2.MouseLeftButtonDown += (s, e) => { Activate(t); BeginTabDrag(t, e); };
         b2.MouseDown += (s, e) => { if (e.ChangedButton == MouseButton.Middle) UserClose(t); };
         b2.MouseRightButtonUp += (s, e) => { ShowTabMenu(t); e.Handled = true; };
@@ -828,16 +857,21 @@ public sealed partial class MainWindow : Window
         if (on)
         {
             prevState = WindowState; prevStyle = WindowStyle;
+            System.Windows.Shell.WindowChrome.SetWindowChrome(this, null);
+            rootGrid.Margin = new Thickness(0);
             WindowStyle = WindowStyle.None; WindowState = WindowState.Normal; WindowState = WindowState.Maximized;
-            topWrap.Visibility = sideWrap.Visibility = Visibility.Collapsed;
+            captionRow.Visibility = sideWrap.Visibility = Visibility.Collapsed;
             chrome.RowDefinitions[1].Height = new GridLength(0);
             bookmarksWrap.Visibility = Visibility.Collapsed;
         }
         else
         {
             WindowStyle = prevStyle; WindowState = prevState;
+            System.Windows.Shell.WindowChrome.SetWindowChrome(this, captionChrome);
+            captionRow.Visibility = Visibility.Visible;
             chrome.RowDefinitions[1].Height = GridLength.Auto;
             OnServicesChanged();
+            Dispatcher.BeginInvoke(new Action(FixMaximizedInset), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         }
     }
 
