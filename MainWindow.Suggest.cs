@@ -20,6 +20,7 @@ public sealed partial class MainWindow
     int suggestSel;
     List<string> suggestHosts = new();
     bool suggestStale = true;
+    bool inlineBusy, lastKeyDelete;
     static readonly FontFamily SuggestFont = new FontFamily("Segoe UI Variable Text, Segoe UI, Arial");
 
     void InitSuggestions()
@@ -52,18 +53,32 @@ public sealed partial class MainWindow
 
     void OnAddressTextChanged()
     {
-        if (suggestPopup == null || !address.IsKeyboardFocusWithin) return;
-        var query = address.Text.Trim();
+        if (inlineBusy || suggestPopup == null || !address.IsKeyboardFocusWithin) return;
         var S = Services.Settings;
-        if (query.Length == 0 || !S.Bool("suggestionsEnabled")) { HideSuggestions(); return; }
         bool fromHistory = S.Bool("suggestFromHistory");
         if (fromHistory && suggestStale) { suggestHosts = Services.History.TopHosts(); suggestStale = false; }
+        // Autofill: typing "dis" fills in "discord.com" (the extra letters are selected, so typing on replaces them).
+        var typed = address.Text;
+        if (S.Bool("inlineAutocomplete") && !lastKeyDelete && typed.Length > 0 && address.CaretIndex == typed.Length && address.SelectionLength == 0)
+        {
+            var full = Autocomplete.Completion(typed, fromHistory ? suggestHosts : new List<string>());
+            if (full != null && full.Length > typed.Length)
+            {
+                inlineBusy = true;
+                address.Text = full;
+                address.Select(typed.Length, full.Length - typed.Length);
+                inlineBusy = false;
+            }
+        }
+        var query = typed.Trim();
+        if (query.Length == 0 || !S.Bool("suggestionsEnabled")) { HideSuggestions(); return; }
         var items = Suggestions.Build(
             query,
             fromHistory ? Services.History.Search(query, 60) : new List<HistoryEntry>(),
             fromHistory ? Services.Bookmarks.All : new List<Bookmark>(),
             fromHistory ? suggestHosts : new List<string>(),
-            S.Bool("suggestPopularSites"));
+            S.Bool("suggestPopularSites"),
+            S.Str("suggestionCount") == "few" ? 5 : (S.Str("suggestionCount") == "many" ? 10 : 8));
         if (items.Count == 0) { HideSuggestions(); return; }
         ShowSuggestions(items);
     }
@@ -117,6 +132,7 @@ public sealed partial class MainWindow
 
     void OnAddressKey(object sender, KeyEventArgs e)
     {
+        lastKeyDelete = e.Key == Key.Back || e.Key == Key.Delete;
         if (suggestPopup == null || !suggestPopup.IsOpen) return;
         if (e.Key == Key.Down) { SetSuggestionSelection(suggestSel + 1); e.Handled = true; }
         else if (e.Key == Key.Up) { SetSuggestionSelection(suggestSel - 1); e.Handled = true; }
@@ -131,7 +147,7 @@ public sealed partial class MainWindow
         string url = s.Kind == SuggestionKind.Search ? template.Replace("%s", Uri.EscapeDataString(s.Target)) : s.Target;
         if (active == null) return;
         active.Navigate(url);
-        address.Text = UrlResolver.Display(url);
+        address.Text = ShownAddress(url);
         active.FocusPage();
     }
 }

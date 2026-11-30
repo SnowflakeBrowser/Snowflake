@@ -62,6 +62,24 @@ public sealed class BrowserTab
     public bool CanGoForward => Core != null && Core.CanGoForward;
     void Raise() => Changed?.Invoke();
 
+    /// Websites must ask before showing notifications. Sites on the allowed (or keep-running) list may, blocked sites never,
+    /// anything new asks once and is remembered in Settings.
+    bool NotificationsAllowed(string host)
+    {
+        var S = Services.Settings;
+        if (!S.Bool("siteNotifications") || IsPrivate || string.IsNullOrEmpty(host)) return false;
+        if (BackgroundSites.Matches(host, S.List("notificationSites")) || BackgroundSites.Matches(host, S.List("backgroundSites"))) return true;
+        if (BackgroundSites.Matches(host, S.List("notificationBlocked"))) return false;
+        bool allow = MessageBox.Show("Allow “" + host + "” to show notifications?\n\nAllowed sites can show Windows notifications. You can change this later in Settings.",
+                                     "Snowflake", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+        var key = allow ? "notificationSites" : "notificationBlocked";
+        var list = S.List(key);
+        list.Add(host);
+        S.Set(key, new JsonArray(list.Select(x => (JsonNode)JsonValue.Create(x)).ToArray()));
+        Services.Notify();
+        return allow;
+    }
+
     /// Small trace file (%APPDATA%\Veil\debug.log) so problems loading Veil's own pages can be found.
     public static void Dbg(string msg)
     {
@@ -168,10 +186,16 @@ public sealed class BrowserTab
                       "})();");
             if (S.Bool("fingerprintProtection")) await Add(Res.Text("fingerprint.js"));
             if (S.Bool("videoShortcuts")) await Add(Res.Text("videokeys.js"));
+            if (S.Bool("adBlocking") && S.Bool("youtubeAds")) await Add(Res.Text("youtubeads.js"));
 
             if (S.Bool("opsecWebRTC") || S.Bool("opsecBeacons") || S.Bool("opsecReferrer") || S.Bool("opsecHardware"))
             {
-                var cfg = new JsonObject { ["webrtc"] = S.Bool("opsecWebRTC"), ["beacons"] = S.Bool("opsecBeacons"), ["referrer"] = S.Bool("opsecReferrer"), ["hardware"] = S.Bool("opsecHardware") };
+                var cfg = new JsonObject
+                {
+                    ["webrtc"] = S.Bool("opsecWebRTC"), ["beacons"] = S.Bool("opsecBeacons"), ["referrer"] = S.Bool("opsecReferrer"), ["hardware"] = S.Bool("opsecHardware"),
+                    ["allow"] = new JsonArray(S.List("webRTCSites").Select(x => (JsonNode)JsonValue.Create(x)).ToArray()),          // sites where calls may use WebRTC
+                    ["relaxed"] = new JsonArray(Services.Allowlist.All.Select(x => (JsonNode)JsonValue.Create(x)).ToArray()),       // sites where the shield button is off
+                };
                 await Add(Res.Text("opsec.js").Replace("__CONFIG__", cfg.ToJsonString()));
             }
 
@@ -236,6 +260,7 @@ public sealed class BrowserTab
     void Wire(CoreWebView2Controller controller)
     {
         Core.WebResourceRequested += OnRequest;
+        Core.ContainsFullScreenElementChanged += (s, e) => win.PageFullscreenChanged(this, Core.ContainsFullScreenElement);
         controller.GotFocus += (s, e) => win.PaneFocused(this);
         Core.ContextMenuRequested += (s, e) =>
         {
@@ -269,7 +294,7 @@ public sealed class BrowserTab
             Dbg("NavigationStarting " + uri);
             if (uri.StartsWith("veil://", StringComparison.OrdinalIgnoreCase) && !uri.StartsWith("veil://insecure", StringComparison.OrdinalIgnoreCase))
             {
-                // Veil's own pages are drawn directly (no custom scheme needed), so they always show up.
+                // Snowflake's own pages are drawn directly (no custom scheme needed), so they always show up.
                 var vhost = Uri.TryCreate(uri, UriKind.Absolute, out var vuri) ? vuri.Host.ToLowerInvariant() : "";
                 var vpage = Pages.Html(vhost);   // the same start page and settings pages as the Mac version
                 if (vpage != null)
@@ -331,7 +356,7 @@ public sealed class BrowserTab
                     pendingUpgrade = null;
                     ErrorUrl = up.http;
                     Core.NavigateToString(Pages.ErrorHtml("This site doesn’t support a secure connection",
-                        "Veil tried https:// first and it didn’t work. You can continue over http, but anything you send can be read by others on the network.",
+                        "Snowflake tried https:// first and it didn’t work. You can continue over http, but anything you send can be read by others on the network.",
                         up.http, up.http));
                 }
             }
@@ -374,7 +399,6 @@ public sealed class BrowserTab
             catch { }
         };
         Core.IsDocumentPlayingAudioChanged += (s, e) => { Audible = Core.IsDocumentPlayingAudio; Raise(); };
-        Core.ContainsFullScreenElementChanged += (s, e) => win.SetFullscreen(Core.ContainsFullScreenElement);
         Core.WindowCloseRequested += (s, e) => win.CloseTab(this);
         Core.DownloadStarting += (s, e) => Services.Downloads.Attach(e);
         Core.ProcessFailed += (s, e) => Dbg("ProcessFailed " + e.ProcessFailedKind + " " + e.Reason);
@@ -395,6 +419,11 @@ public sealed class BrowserTab
 
         Core.PermissionRequested += (s, e) =>
         {
+            if (e.PermissionKind == CoreWebView2PermissionKind.Notifications)
+            {
+                e.State = NotificationsAllowed(UrlResolver.HostOf(e.Uri)) ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
+                return;
+            }
             string k = e.PermissionKind == CoreWebView2PermissionKind.Microphone ? "microphone"
                      : e.PermissionKind == CoreWebView2PermissionKind.Camera ? "camera" : null;
             if (k == null) return;
@@ -402,7 +431,7 @@ public sealed class BrowserTab
             var host = UrlResolver.HostOf(e.Uri);
             var prev = Services.Permissions.Get(host, k);
             if (prev.HasValue) { e.State = prev.Value ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny; return; }
-            bool ok = MessageBox.Show($"Allow {host} to use your {k}?", "Veil", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+            bool ok = MessageBox.Show($"Allow {host} to use your {k}?", "Snowflake", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
             if (!IsPrivate) Services.Permissions.Set(host, k, ok);
             e.State = ok ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
         };
@@ -449,7 +478,7 @@ public sealed class BrowserTab
             catch (Exception ex)
             {
                 // Show the problem instead of a blank page.
-                html = "<!doctype html><meta charset=utf-8><body style=\"font:14px Segoe UI,sans-serif;padding:24px;color:#ddd;background:#17171a\"><h2>Veil page error</h2><pre style=\"white-space:pre-wrap\">"
+                html = "<!doctype html><meta charset=utf-8><body style=\"font:14px Segoe UI,sans-serif;padding:24px;color:#ddd;background:#17171a\"><h2>Snowflake page error</h2><pre style=\"white-space:pre-wrap\">"
                        + Pages.Escape(ex.ToString()) + "</pre>";
             }
             Dbg("Serving " + uri + " bytes=" + (html == null ? -1 : html.Length));

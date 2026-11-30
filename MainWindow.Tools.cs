@@ -105,7 +105,7 @@ public sealed partial class MainWindow
         var dlg = new Microsoft.Win32.SaveFileDialog { Filter = "PDF document (*.pdf)|*.pdf", FileName = SafeName(active.Title) + ".pdf" };
         if (dlg.ShowDialog(this) != true) return;
         try { await core.PrintToPdfAsync(dlg.FileName); }
-        catch (Exception ex) { MessageBox.Show("Could not save the PDF:\n" + ex.Message, "Veil"); }
+        catch (Exception ex) { MessageBox.Show("Could not save the PDF:\n" + ex.Message, "Snowflake"); }
     }
 
     async void CopyScreenshot()
@@ -239,7 +239,7 @@ public sealed partial class MainWindow
 
     void ResetAllSettings()
     {
-        if (MessageBox.Show("Reset every setting to its default?\n\nBookmarks, history and downloads are kept.", "Veil", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        if (MessageBox.Show("Reset every setting to its default?\n\nBookmarks, history and downloads are kept.", "Snowflake", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         try
         {
             var defaults = System.Text.Json.Nodes.JsonNode.Parse(Res.Text("settings-defaults.json")).AsObject();
@@ -255,7 +255,7 @@ public sealed partial class MainWindow
 
     void ShowAbout()
     {
-        MessageBox.Show("Veil for Windows\n\nA private-by-default browser, built on Microsoft Edge WebView2.\nThe same features as Veil for Mac.", "About Veil");
+        MessageBox.Show("Snowflake for Windows\n\nA small, private browser built on Microsoft Edge WebView2.\nThe same features as Snowflake for Mac.", "About Snowflake");
     }
 
     // ---------------- menus ----------------
@@ -284,7 +284,7 @@ public sealed partial class MainWindow
             MenuEntry.Sep(),
             MenuEntry.Item("Hide and mute everything", () => Panic(), "Ctrl+Alt+H"),
             MenuEntry.Item("Reset all settings…", () => ResetAllSettings()),
-            MenuEntry.Item("About Veil", () => ShowAbout()),
+            MenuEntry.Item("About Snowflake", () => ShowAbout()),
             MenuEntry.Item("Exit", () => Close()),
         }, rightAlign: true);
     }
@@ -310,6 +310,13 @@ public sealed partial class MainWindow
             MenuEntry.Item("View page source", () => ViewSource(), "Ctrl+U"),
             MenuEntry.Item("Developer tools", () => { try { active?.Core?.OpenDevToolsWindow(); } catch { } }, "F12"),
         }, rightAlign: true);
+    }
+
+    /// What the address bar shows for a web address: the short form, or the full https://... if that is switched on.
+    string ShownAddress(string url)
+    {
+        if (Services.Settings.Bool("showFullAddress") && (url.StartsWith("http://") || url.StartsWith("https://"))) return url;
+        return UrlResolver.Display(url);
     }
 
     void ShowTabToolsMenu()

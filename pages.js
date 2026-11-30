@@ -29,10 +29,10 @@ const call = (() => { let n = 0; const waits = new Map();
 const fmt = ts => new Date(ts * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 const root = document.getElementById('app');
 const page = document.body.dataset.page;
-const ACCENTS = { mist: ['#8fb3c9', '#3d6c8a'], coral: ['#f0907d', '#c4503a'], mint: ['#6fd0a8', '#26896a'], violet: ['#ab94f5', '#6f52c9'], amber: ['#e8b058', '#a8700f'], pink: ['#f48fbe', '#be3c78'], sky: ['#64b5f6', '#1976d2'], lime: ['#aad65c', '#628c14'], crimson: ['#e8646e', '#b02838'] };
+const ACCENTS = { snow: ['#6ec1ff', '#2b8de0'], mist: ['#8fb3c9', '#3d6c8a'], coral: ['#f0907d', '#c4503a'], mint: ['#6fd0a8', '#26896a'], violet: ['#ab94f5', '#6f52c9'], amber: ['#e8b058', '#a8700f'], pink: ['#f48fbe', '#be3c78'], sky: ['#64b5f6', '#1976d2'], lime: ['#aad65c', '#628c14'], crimson: ['#e8646e', '#b02838'] };
 const applyAccent = name => {
   const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-  const a = ACCENTS[name] || ACCENTS.mist;
+  const a = ACCENTS[name] || ACCENTS.snow;
   document.documentElement.style.setProperty('--accent', dark ? a[0] : a[1]);
 };
 // replaceChildren turns null into the text "null", so always drop empty values first.
@@ -42,7 +42,7 @@ const NAV = [['settings', 'Settings'], ['privacy', 'Privacy'], ['history', 'Hist
 function shell(title, ...body) {
   document.title = title;
   root.replaceChildren(
-    h('nav', {}, h('div', { class: 'brand' }, 'Veil'),
+    h('nav', {}, h('div', { class: 'brand' }, 'Snowflake'),
       ...NAV.map(([id, label]) => h('a', { href: 'veil://' + id, class: id === page ? 'on' : '' }, label))),
     h('main', {}, h('h1', {}, title), ...body));
 }
@@ -58,7 +58,7 @@ async function settingsPage() {
   const saveNT = () => call('settings.set', { key: 'newTab', value: nt });
   const toggle = (key, label, hint) => row(label, hint, sw(s[key], v => set(key, v)));
   const ntToggle = (key, label, hint) => row(label, hint, sw(nt[key], v => { nt[key] = v; saveNT(); }));
-  // Veil's own dropdown (instead of the system select box)
+  // Snowflake's own dropdown (instead of the system select box)
   const dropdown = (opts, cur, pick) => {
     const found = opts.find(o => o[0] === cur) || opts[0];
     const label = h('span', {}, found[1]);
@@ -98,7 +98,7 @@ async function settingsPage() {
   });
 
   // Browser themes (tab bar, toolbar and address box colours)
-  const THEMES = { default: ['Default', null], midnight: ['Midnight', [222, .60]], forest: ['Forest', [140, .45]], rose: ['Rose', [340, .50]],
+  const THEMES = { default: ['Gray', [220, .04]], snowflake: ['Snowflake (blue)', [205, .62]], black: ['Black', null], midnight: ['Midnight', [222, .60]], forest: ['Forest', [140, .45]], rose: ['Rose', [340, .50]],
     sunset: ['Sunset', [18, .62]], grape: ['Grape', [272, .50]], ocean: ['Ocean', [190, .58]], mocha: ['Mocha', [28, .35]],
     mint: ['Mint', [160, .48]], graphite: ['Graphite', [220, 0]] };
   const hsb = (hh, ss, vv) => {
@@ -136,13 +136,16 @@ async function settingsPage() {
   } });
 
   const excBox = h('textarea', { id: 'exc', spellcheck: false, placeholder: 'example.com', value: (s.cookieExceptions || []).join('\n') });
+  const notifBox = h('textarea', { id: 'notifsites', spellcheck: false, placeholder: 'discord.com', value: (s.notificationSites || []).join('\n') });
+  const rtcBox = h('textarea', { id: 'rtcsites', spellcheck: false, placeholder: 'discord.com', value: (s.webRTCSites || []).join('\n') });
+  const bgBox = h('textarea', { id: 'bgsites', spellcheck: false, placeholder: 'discord.com', value: (s.backgroundSites || []).join('\n') });
   const folderLabel = h('span', { class: 'mute' }, s.downloadFolder || 'Downloads');
 
   const FUN_DEFAULTS = { windowOpacity: 100, alwaysOnTop: false, pageFilter: 'none', pageFont: 'default', linkStyle: 'default',
     selectionColor: 'default', smoothScroll: false, hideScrollbars: false, roundImages: false, blurImages: false, dimPages: 0,
     reduceMotion: false, forceSelect: false, readableText: false, grayImages: false };
   const PRESETS = {
-    'Normal': { theme: 'dark', accent: 'mist' },
+    'Normal': { theme: 'dark', accent: 'snow' },
     'Cozy night': { theme: 'dark', accent: 'amber', dimPages: 10, smoothScroll: true },
     'Neon arcade': { theme: 'dark', accent: 'pink', pageFilter: 'vivid', pageFont: 'rounded', selectionColor: 'lime' },
     'Paper': { theme: 'light', accent: 'mist', pageFont: 'serif', linkStyle: 'highlight', readableText: true },
@@ -180,9 +183,26 @@ async function settingsPage() {
       row('Reset fun settings', 'Puts everything in Window fun and Web page fun back to normal.',
         h('button', { class: 'danger', onclick: () => applyPreset('Normal') }, 'Reset'))),
 
+    h('h2', {}, 'Tabs and address bar'),
+    h('div', { class: 'card' },
+      toggle('linkTabsNextToOpener', 'Open links next to the page they came from', 'Links and pop-ups open right after that tab. The + button and Ctrl+T still add a tab at the end.'),
+      toggle('tabBorders', 'Outline around tabs', 'Draws a thin line around each tab. Off keeps them flat.'),
+      toggle('inlineAutocomplete', 'Autofill addresses as I type', 'Typing “dis” fills in discord.com. Press Return to open it, or keep typing to ignore it.'),
+      toggle('suggestionsEnabled', 'Show suggestions while typing in the address bar', null),
+      toggle('suggestFromHistory', 'Suggest sites from my history and bookmarks', 'Off = only the search row and popular sites.'),
+      row('Tab shape', null, select('tabShape', [['round', 'Rounded'], ['soft', 'Soft'], ['square', 'Square']])),
+      toggle('alwaysShowClose', 'Always show the close button on tabs', 'Off = only on the selected tab and when you hover.'),
+      toggle('tabAnimations', 'Animate tabs', 'Tabs glide and fade when they open, close or move.'),
+      toggle('protectTabClose', 'Protect against accidental tab closing', 'Ignores rapid repeat clicks on close buttons and shows an Undo bar for a few seconds after closing a tab. Closing a tab never asks "are you sure?".'),
+      toggle('showFullAddress', 'Show the full web address', 'Includes https:// and the whole path in the address bar.'),
+      row('Number of suggestions', null, select('suggestionCount', [['few', 'Few (5)'], ['normal', 'Normal (8)'], ['many', 'Many (10)']])),
+      toggle('suggestPopularSites', 'Include popular sites in suggestions', 'A built-in list such as YouTube and Wikipedia.'),
+      toggle('audioIndicator', 'Show a speaker on tabs that are playing sound', 'Turn off if a site shows it by mistake. You can still mute from the tab menu.'),
+      toggle('videoShortcuts', 'Video keyboard shortcuts', 'Alt+] faster, Alt+[ slower, Alt+P picture in picture. Applies to pages you open after changing it.')),
+
     h('h2', {}, 'Tidy up'),
     h('div', { class: 'card' },
-      toggle('newTabNextToCurrent', 'Open new tabs next to the current tab', 'Off = new tabs go to the far end.'),
+      toggle('newTabNextToCurrent', 'Open every new tab next to the current tab', 'Also applies to the + button and Ctrl+T. Off = they go to the far end.'),
       toggle('rememberWindow', 'Remember window size and position', null),
       toggle('confirmCloseWindow', 'Ask before closing a window with several tabs', null),
       toggle('hideShieldButton', 'Hide the shield button', 'You can still reach it from the privacy page.'),
@@ -192,8 +212,8 @@ async function settingsPage() {
     h('h2', {}, 'Window fun'),
     h('div', { class: 'card' },
       row('See-through window', 'Lower = more see-through. Applies right away.', h('input', { type: 'range', min: 60, max: 100, value: s.windowOpacity, onchange: e => set('windowOpacity', Number(e.target.value)) })),
-      toggle('alwaysOnTop', 'Keep window on top', 'Veil floats above your other apps.'),
-      toggle('dockTabCount', 'Show tab count on the Dock icon', null),
+      toggle('alwaysOnTop', 'Keep window on top', 'Snowflake floats above your other apps.'),
+      toggle('dockTabCount', 'Show tab count on the taskbar icon', null),
       toggle('confirmQuit', 'Ask before quitting with several tabs open', null),
       toggle('downloadSound', 'Play a sound when a download finishes', null)),
 
@@ -216,7 +236,7 @@ async function settingsPage() {
 
     h('h2', {}, 'Start page'),
     h('div', { class: 'card' },
-      row('Background', null, ntSelect('background', [['aurora', 'Aurora'], ['poster', 'Poster'], ['plain', 'Plain'], ['grain', 'Soft grain'], ['dusk', 'Dusk'], ['forest', 'Forest'], ['ember', 'Ember'], ['midnight', 'Midnight'], ['paper', 'Paper'], ['ocean', 'Ocean'], ['sunset', 'Sunset'], ['neon', 'Neon'], ['candy', 'Candy'], ['sakura', 'Sakura'], ['custom', 'My picture']])),
+      row('Colour', null, ntSelect('background', [['c-gray', 'Gray'], ['c-graphite', 'Graphite'], ['c-slate', 'Slate'], ['c-navy', 'Navy'], ['c-forest', 'Forest'], ['c-plum', 'Plum'], ['c-wine', 'Wine'], ['c-sand', 'Sand'], ['c-black', 'Black']])),
       row('My picture', 'Choose any image. It is shrunk and stored only on this PC.', h('div', { class: 'actions', style: 'margin:0' },
         h('button', { onclick: () => picker.click() }, 'Choose…'),
         h('button', { onclick: async () => { await call('background.clear'); nt.customImage = false; if (nt.background === 'custom') nt.background = 'aurora'; saveNT(); picStatus.textContent = 'Picture removed.'; } }, 'Remove'), picker)),
@@ -228,6 +248,7 @@ async function settingsPage() {
       row('Shortcut size', null, ntSelect('tileSize', [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']])),
       ntToggle('showLabels', 'Show shortcut names', null),
       row('Your name', 'Used in the greeting.', h('input', { type: 'text', value: nt.name, placeholder: 'Name', onchange: e => { nt.name = e.target.value.trim(); saveNT(); } })),
+      row('Custom greeting', 'Shown instead of “Good evening”. Clear it to go back to the default.', h('input', { type: 'text', value: nt.greeting || '', placeholder: 'Default', onchange: e => { nt.greeting = e.target.value.trim(); saveNT(); } })),
       ntToggle('showClock', 'Show clock', null),
       ntToggle('use24Hour', '24-hour clock', null),
       ntToggle('showSearch', 'Show search box', null),
@@ -237,7 +258,7 @@ async function settingsPage() {
     h('h2', {}, 'Productivity'),
     h('div', { class: 'card' },
       ntToggle('showFocus', 'Focus timer on the start page', 'A simple countdown for working in focused bursts.'),
-      row('Focus length', null, ntSelect('focusMinutes', [[15, '15 minutes'], [25, '25 minutes'], [45, '45 minutes'], [50, '50 minutes'], [90, '90 minutes']])),
+      row('Focus length', 'Any number of minutes from 1 to 999. You can also change it on the start page.', h('input', { type: 'number', min: '1', max: '999', value: String(nt.focusMinutes || 25), style: 'width:80px', onchange: e => { nt.focusMinutes = Math.min(999, Math.max(1, parseInt(e.target.value, 10) || 25)); e.target.value = nt.focusMinutes; saveNT(); } })),
       ntToggle('showTodos', 'To-do list on the start page', 'Saved on this PC only.'),
       ntToggle('showNotes', 'Quick notes on the start page', 'A scratchpad that saves as you type.')),
 
@@ -264,25 +285,43 @@ async function settingsPage() {
 
     h('h2', {}, 'Privacy'),
     h('div', { class: 'card' },
-      row('Lockdown mode', 'Turns on every protection at once. Some sites and video calls may stop working. Panic key: Ctrl+Alt+H mutes everything and hides Veil.',
+      row('Lockdown mode', 'Turns on every protection at once. Some sites and video calls may stop working. Panic key: Ctrl+Alt+H mutes everything and hides Snowflake.',
         h('button', { onclick: lockdown }, 'Turn on')),
       toggle('adBlocking', 'Block ads and trackers', 'Uses the filter lists below. Turn off per site with the shield button.'),
+      toggle('youtubeAds', 'Block YouTube ads', 'Removes video ads on YouTube by editing the page data, like uBlock Origin. YouTube changes things often, so it can stop working until Snowflake is updated.'),
       row('Cookies', 'Third-party blocking stops trackers while sites keep their own logins. “Block all” is strictest: only the sites listed below can keep cookies.',
         select('cookieMode', [['off', 'Allow all'], ['third-party', 'Block third-party (default)'], ['all', 'Block all except my sites']])),
       toggle('httpsUpgrade', 'Upgrade to HTTPS', 'Tries https:// first and asks before falling back to http.'),
       toggle('fingerprintProtection', 'Fingerprinting protection', 'Adds noise to canvas readback. Can break a few drawing or photo sites.'),
       toggle('sendGPC', 'Send Global Privacy Control', 'Tells sites you don’t want your data sold or shared.'),
       toggle('stripTracking', 'Remove tracking from links', 'Strips things like utm_ and fbclid from addresses before the page loads.'),
-      toggle('opsecWebRTC', 'Block WebRTC IP leaks', 'Stops sites from finding your real IP address behind a VPN. Breaks web video calls.'),
+      toggle('opsecWebRTC', 'Block WebRTC IP leaks', 'Stops sites from finding your real IP address behind a VPN. Sites on the list under "Calls and video chat" are exempt, so calls still work there.'),
       toggle('opsecBeacons', 'Block tracking pings and beacons', null),
       toggle('opsecReferrer', 'Hide where I came from', 'Websites you click through to won’t learn which page you were on. A few sites may complain.'),
       toggle('opsecHardware', 'Hide hardware details', 'Reports generic processor, memory and battery info to websites.'),
       toggle('denyMedia', 'Never allow camera or microphone', null),
-      toggle('hideFromCapture', 'Hide Veil from screenshots and screen recording', 'The window shows up blank in captures and screen sharing.'),
+      toggle('hideFromCapture', 'Hide Snowflake from screenshots and screen recording', 'The window shows up blank in captures and screen sharing.'),
       toggle('clearHistoryOnQuit', 'Clear history when quitting', 'Never touches cookies, so you stay signed in.')),
     h('h2', {}, 'Sites that may keep cookies (used by “Block all”)'),
     excBox,
     h('div', { class: 'actions' }, h('button', { onclick: () => set('cookieExceptions', $('#exc').value.split(/\n+/).map(x => x.trim().toLowerCase()).filter(Boolean)) }, 'Save sites')),
+
+    h('h2', {}, 'Website notifications'),
+    h('div', { class: 'card' },
+      toggle('siteNotifications', 'Let websites show notifications', 'A site has to ask first, and you choose Allow or Block. Allowed sites show Windows notifications.')),
+    h('p', { class: 'mute' }, 'Sites allowed to show notifications. One site per line.'),
+    notifBox,
+    h('div', { class: 'actions' },
+      h('button', { onclick: () => set('notificationSites', $('#notifsites').value.split(/\n+/).map(x => x.trim().toLowerCase()).filter(Boolean)) }, 'Save sites'),
+      h('button', { onclick: () => set('notificationBlocked', []) }, 'Forget blocked sites')),
+    h('h2', {}, 'Calls and video chat'),
+    h('p', { class: 'mute' }, 'Sites allowed to use voice and video calls (WebRTC) even while IP-leak blocking is on. They still ask before using your microphone or camera. One site per line.'),
+    rtcBox,
+    h('div', { class: 'actions' }, h('button', { onclick: () => set('webRTCSites', $('#rtcsites').value.split(/\n+/).map(x => x.trim().toLowerCase()).filter(Boolean)) }, 'Save sites')),
+    h('h2', {}, 'Keep these sites running after I close them'),
+    h('p', { class: 'mute' }, 'Closing their tab or window keeps the page running in the background so their notifications still arrive. Open the site again to get the same page back. Exit Snowflake from its menu to stop them. One site per line.'),
+    bgBox,
+    h('div', { class: 'actions' }, h('button', { onclick: () => set('backgroundSites', $('#bgsites').value.split(/\n+/).map(x => x.trim().toLowerCase()).filter(Boolean)) }, 'Save sites')),
 
     h('h2', {}, 'Filter lists'),
     h('div', { class: 'card' }, ...st.sources.map(src => row(src.name,
@@ -295,9 +334,9 @@ async function settingsPage() {
         status.textContent = r.failed.length ? 'Could not download: ' + r.failed.join(', ') : 'Lists updated.';
       } }, 'Download and update lists'),
       status),
-    h('p', { class: 'hint' }, 'Downloading lists contacts easylist.to and ublockorigin.github.io directly, without cookies. It is the only time Veil talks to a third party. ',
+    h('p', { class: 'hint' }, 'Downloading lists contacts easylist.to and ublockorigin.github.io directly, without cookies. It is the only time Snowflake talks to a third party. ',
       st.meta.networkRules + ' network rules and ' + st.meta.cosmeticRules + ' hiding rules are active; ' + st.meta.skippedRules + ' unsupported rules were skipped.'),
-    h('div', { class: 'card', style: 'margin-top:14px' }, toggle('autoUpdateLists', 'Update lists automatically', 'Checks once a week when Veil starts.')),
+    h('div', { class: 'card', style: 'margin-top:14px' }, toggle('autoUpdateLists', 'Update lists automatically', 'Checks once a week when Snowflake starts.')),
     h('h2', {}, 'Custom filters'),
     h('textarea', { id: 'custom', spellcheck: false, placeholder: '||example.com^\nexample.org##.banner', value: s.customRules }),
     h('div', { class: 'actions' }, h('button', { onclick: () => set('customRules', $('#custom').value) }, 'Save filters')));
@@ -345,7 +384,7 @@ async function privacyPage() {
     h('div', { class: 'stats' },
       ...[[o.rules, 'rules blocking'], [o.cookieDomains, 'sites with cookies'], [o.history, 'history entries'], [o.bookmarks, 'bookmarks']]
         .map(([n, l]) => h('div', { class: 'stat' }, h('b', {}, n.toLocaleString()), h('span', {}, l)))),
-    h('p', { class: 'hint' }, 'Veil has no telemetry, no account and no sync. History, bookmarks, cookies and settings stay in %APPDATA%\\Veil and the WebView2 data folder on this PC. Veil never deletes cookies on its own.'),
+    h('p', { class: 'hint' }, 'Snowflake has no telemetry, no account and no sync. History, bookmarks, cookies and settings stay in %APPDATA%\\Veil and the WebView2 data folder on this PC. Snowflake never deletes cookies on its own.'),
     body,
     h('h2', {}, 'Site permissions'),
     h('div', { class: 'card' }, perms.length ? perms.map(p => h('div', { class: 'item' }, h('div', { class: 't' }, p.host + ' · ' + p.kind), h('span', { class: 'mute' }, p.allowed ? 'Allowed' : 'Blocked'),
@@ -401,11 +440,27 @@ async function downloadsPage() {
   setInterval(() => { if (!document.hidden) draw(); }, 1500);
 }
 
-const LINES = ['Quiet web, loud ideas.', 'Nobody is watching. Browse freely.', 'Small tabs, big thoughts.', 'Today is a good day to close twelve tabs.',
-  'Take the scenic route through the internet.', 'Hydrate. Then keep scrolling.', 'Curiosity is the best extension.', 'Fresh tab, fresh start.',
-  'Be kind to your RAM.', 'Somewhere, a cat video is waiting for you.', 'Make it a good one.', 'The best tab is the one you meant to open.'];
+const LINES = ['Today is a good day to close twelve tabs.', 'Take the scenic route through the internet.', 'Hydrate. Then keep scrolling.',
+  'Be kind to your RAM.', 'Somewhere, a cat video is waiting for you.'];
 
+// Start-page colours: [name, colour in dark mode, colour in light mode]
+const SOLIDS = {
+  'c-gray': ['Gray', '#2b2c2f', '#e9e9eb'], 'c-graphite': ['Graphite', '#1c1d20', '#d4d5d8'], 'c-slate': ['Slate', '#26303b', '#d9e0e8'],
+  'c-navy': ['Navy', '#1d2c44', '#d5e0f0'], 'c-forest': ['Forest', '#1f3329', '#dbe8e0'], 'c-plum': ['Plum', '#33243d', '#e6dcee'],
+  'c-wine': ['Wine', '#3a2028', '#efdde2'], 'c-sand': ['Sand', '#3b352c', '#ebe4d6'], 'c-black': ['Black', '#000000', '#ffffff'],
+};
+const lightMode = () => window.matchMedia('(prefers-color-scheme: light)').matches;
+const solid = id => {
+  const s = SOLIDS[id] || SOLIDS['c-gray'], light = lightMode(), b = document.body;
+  b.dataset.bg = 'solid';
+  b.style.setProperty('--base', light ? s[2] : s[1]);
+  b.style.setProperty('--ink', light ? '#1c1d20' : '#eceef1');
+  b.style.setProperty('--soft', light ? 'rgba(28,29,32,.62)' : 'rgba(236,238,241,.62)');
+  b.style.setProperty('--g', light ? 'rgba(0,0,0,.05)' : 'rgba(255,255,255,.08)');
+  b.style.setProperty('--gb', light ? 'rgba(0,0,0,.10)' : 'rgba(255,255,255,.12)');
+};
 function backdrop(bg, animated, nt) {
+  if (bg && bg.indexOf('c-') === 0) { solid(bg); return; }
   if (!bg || bg === 'glow') bg = 'aurora';
   document.body.dataset.bg = bg === 'custom' ? 'midnight' : bg;
   const layers = [];
@@ -432,9 +487,9 @@ function privateTab(nt) {
   document.title = 'Private Tab';
   backdrop('private', nt.animated, null);
   put(root, h('div', { class: 'nt' },
-    h('div', { class: 'hello' }, 'Veil'),
+    h('div', { class: 'hello' }, 'Snowflake'),
     h('div', { class: 'ptitle' }, 'Private tab'),
-    h('p', { class: 'priv' }, 'Veil won’t keep history, cookies or site data from private tabs, and wipes them when you close the last one. Ad and tracker blocking stays on.'),
+    h('p', { class: 'priv' }, 'Snowflake won’t keep history, cookies or site data from private tabs, and wipes them when you close the last one. Ad and tracker blocking stays on.'),
     h('p', { class: 'priv', style: 'margin-top:0' }, 'Websites, your network and your downloads can still see what you do.'),
     searchForm('Search privately or enter address')));
 }
@@ -447,7 +502,13 @@ async function newtabPage() {
   document.body.classList.add('f-' + (nt.font || 'modern'));
   backdrop(nt.background, nt.animated, nt);
   const icons = await call('newtab.icons').catch(() => ({}));
-  let editing = false;
+  const refreshIcons = async () => {       // icons of new shortcuts arrive a moment later
+    const more = await call('newtab.icons').catch(() => ({}));
+    let changed = false;
+    for (const k in more) if (!icons[k]) { icons[k] = more[k]; changed = true; }
+    if (changed) draw();
+  };
+  let adding = false;
   const save = () => call('settings.set', { key: 'newTab', value: nt });
   const hue = str => { let x = 7; for (const c of str.toLowerCase()) x = (x * 31 + c.charCodeAt(0)) % 360; return x; };
   const hello = h('div', { class: 'hello' }), clock = h('div', { class: 'clock' }), date = h('div', { class: 'date' });
@@ -467,22 +528,37 @@ async function newtabPage() {
   const fmtLeft = ms => { const s = Math.max(0, Math.ceil(ms / 1000)); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
   let focusUpdate = null;
   setInterval(() => { if (focusUpdate && !document.hidden) focusUpdate(); }, 1000);
+  const clampMins = v => Math.min(999, Math.max(1, parseInt(v, 10) || 25));
   const focusBox = () => {
     const time = h('div', { class: 'ftime' });
     const btn = h('button', { class: 'fbtn' });
+    const reset = h('button', { class: 'fbtn ghost' }, 'Reset');
+    const mins = h('input', { type: 'number', min: '1', max: '999', value: String(clampMins(nt.focusMinutes)), title: 'Minutes' });
+    const custom = h('label', { class: 'fcustom' }, mins, 'min');
     const update = () => {
       const left = nt.focusEnd - Date.now();
-      if (nt.focusEnd && left > 0) { time.textContent = fmtLeft(left); btn.textContent = 'Stop'; }
-      else if (nt.focusEnd) { time.textContent = 'Done!'; btn.textContent = 'Again'; }
-      else { time.textContent = String(nt.focusMinutes || 25).padStart(2, '0') + ':00'; btn.textContent = 'Start'; }
+      const paused = nt.focusLeft > 0;
+      const finished = !paused && nt.focusEnd && left <= 0;
+      const idle = !paused && !nt.focusEnd;
+      if (paused) { time.textContent = fmtLeft(nt.focusLeft); btn.textContent = 'Resume'; }
+      else if (nt.focusEnd && left > 0) { time.textContent = fmtLeft(left); btn.textContent = 'Pause'; }
+      else if (finished) { time.textContent = 'Done!'; btn.textContent = 'Again'; }
+      else { time.textContent = String(clampMins(nt.focusMinutes)).padStart(2, '0') + ':00'; btn.textContent = 'Start'; }
+      reset.style.display = idle ? 'none' : '';
+      custom.style.display = (idle || finished) ? '' : 'none';
     };
     btn.addEventListener('click', () => {
-      const running = nt.focusEnd && nt.focusEnd - Date.now() > 0;
-      nt.focusEnd = running ? 0 : Date.now() + (nt.focusMinutes || 25) * 60000;
+      const left = nt.focusEnd - Date.now();
+      if (nt.focusLeft > 0) { nt.focusEnd = Date.now() + nt.focusLeft; nt.focusLeft = 0; }              // resume
+      else if (nt.focusEnd && left > 0) { nt.focusLeft = left; nt.focusEnd = 0; }                         // pause
+      else { nt.focusLeft = 0; nt.focusEnd = Date.now() + clampMins(nt.focusMinutes) * 60000; }          // start / again
       save(); update();
     });
+    reset.addEventListener('click', () => { nt.focusEnd = 0; nt.focusLeft = 0; save(); update(); });
+    mins.addEventListener('change', () => { nt.focusMinutes = clampMins(mins.value); mins.value = nt.focusMinutes; save(); update(); });
     focusUpdate = update; update();
-    return h('div', { class: 'pcard focus' }, h('div', { class: 'ptitle' }, 'Focus'), time, btn);
+    return h('div', { class: 'pcard focus' }, h('div', { class: 'ptitle' }, 'Focus'), time,
+      h('div', { class: 'frow' }, btn, reset), custom);
   };
   const todoBox = () => {
     const list = h('div', { class: 'tlist' });
@@ -517,28 +593,69 @@ async function newtabPage() {
   const form = searchForm('Search or enter address');
   const wrap = h('div', { class: 'nt cs-' + nt.clockSize + ' ts-' + nt.tileStyle + ' tz-' + nt.tileSize + (nt.showLabels ? '' : ' nolabels') });
   const draw = () => {
-    const tiles = nt.shortcuts.map((s, i) => h('a', { class: 'tile', href: editing ? '#' : s.url, onclick: e => { if (editing) e.preventDefault(); } },
+    const tiles = nt.shortcuts.map((s, i) => !/^https?:\/\//i.test(s.url) ? null : h('a', { class: 'tile', href: s.url },
       icons[s.url]
         ? h('div', { class: 'm icon' }, h('img', { src: icons[s.url] }))
-        : h('div', { class: 'm', style: 'background:linear-gradient(145deg,hsl(' + hue(s.title) + ',38%,46%),hsl(' + hue(s.title) + ',34%,28%))' }, (s.title[0] || '•').toUpperCase()),
+        : h('div', { class: 'm', style: 'background:hsl(' + hue(s.title) + ',14%,24%)' }, (s.title[0] || '•').toUpperCase()),
       h('div', { class: 'n' }, s.title),
-      editing ? h('span', { class: 'x', onclick: e => { e.preventDefault(); e.stopPropagation(); nt.shortcuts.splice(i, 1); save(); draw(); } }, '×') : null));
+      h('span', { class: 'x', title: 'Remove', onclick: e => { e.preventDefault(); e.stopPropagation(); nt.shortcuts.splice(i, 1); save(); draw(); } }, '×')));
+    const plus = h('a', { class: 'tile plus', href: '#', title: 'Add a bookmark', onclick: e => { e.preventDefault(); adding = !adding; draw(); } },
+      h('div', { class: 'm' }, '+'), h('div', { class: 'n' }, 'Add'));
     const t = h('input', { type: 'text', placeholder: 'Name' }), u = h('input', { type: 'text', placeholder: 'example.com' });
+    const add = () => {
+      if (!u.value.trim()) return;
+      let url = u.value.trim();
+      if (!/^https?:\/\//i.test(url)) url = 'https://' + url.replace(/^[a-z][a-z0-9+.-]*:\/*/i, '');
+      nt.shortcuts.push({ title: (t.value.trim() || url.replace(/^[a-z]+:\/\/(www\.)?/i, '').split('/')[0]), url }); adding = false; save(); draw(); setTimeout(refreshIcons, 2500);
+    };
+    u.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
     put(wrap,
       nt.showClock ? hello : null, nt.showClock ? clock : null, nt.showClock ? date : null,
       nt.showSearch ? form : null,
-      h('div', { class: 'tiles' }, tiles),
-      editing ? null : productivity(),
-      editing ? h('div', { class: 'edit' }, t, u, h('button', { onclick: () => {
-        if (!t.value.trim() || !u.value.trim()) return;
-        let url = u.value.trim(); if (!/^[a-z]+:\/\//i.test(url)) url = 'https://' + url;
-        nt.shortcuts.push({ title: t.value.trim(), url }); save(); draw();
-      } }, 'Add')) : null,
-      h('button', { class: 'link', onclick: () => { editing = !editing; draw(); } }, editing ? 'Done' : 'Edit shortcuts'),
+      h('div', { class: 'tiles' }, tiles, plus),
+      adding ? h('div', { class: 'edit' }, t, u, h('button', { onclick: add }, 'Add')) : null,
+      productivity(),
       nt.funLines ? h('div', { class: 'fun' }, LINES[Math.floor(Date.now() / 86400000) % LINES.length]) : null);
     tick();
+    if (adding) u.focus();
   };
   put(root, wrap); draw();
+  setTimeout(refreshIcons, 2500);
+
+  // Edit button (bottom-right corner): pick any background without opening Settings.
+  const BGS = Object.keys(SOLIDS).map(id => [id, SOLIDS[id][0], lightMode() ? SOLIDS[id][2] : SOLIDS[id][1]]);
+  const applyBg = id => {
+    nt.background = id;
+    document.querySelectorAll('body > .bg, body > .flat, body > .poster, body > .bgimg, body > .dim').forEach(e => e.remove());
+    backdrop(id, nt.animated, nt);
+    save();
+  };
+  let panel = null;
+  const closePanel = () => { if (panel) { panel.remove(); panel = null; } };
+  const openPanel = () => {
+    closePanel();
+    const grid = h('div', { class: 'bggrid' });
+    BGS.forEach(([id, name, c1]) => {
+      const cur = nt.background === id || (!nt.background && id === 'c-gray');
+      const sw = h('button', { class: 'bgopt' + (cur ? ' on' : ''), title: name },
+        h('i', { style: 'background:' + c1 }), h('span', {}, name));
+      sw.addEventListener('click', () => {
+        applyBg(id);
+        grid.querySelectorAll('.bgopt').forEach(b => b.classList.remove('on'));
+        sw.classList.add('on');
+      });
+      grid.append(sw);
+    });
+    panel = h('div', { class: 'bgpanel' }, h('div', { class: 'bghead' }, h('b', {}, 'Colour'), h('span', { class: 'bgx', onclick: closePanel }, '×')), grid);
+    document.body.append(panel);
+  };
+  const editBtn = h('button', { class: 'edbtn', title: 'Change colour' });
+  editBtn.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>';
+  editBtn.addEventListener('click', e => { e.stopPropagation(); if (panel) closePanel(); else openPanel(); });
+  document.addEventListener('click', e => { if (panel && !panel.contains(e.target)) closePanel(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closePanel(); });
+  document.body.append(editBtn);
+
   setInterval(tick, 20000);
   document.addEventListener('visibilitychange', async () => {
     if (document.hidden || editing) return;
@@ -546,7 +663,7 @@ async function newtabPage() {
     if (/INPUT|TEXTAREA/.test(tag)) return;
     try {
       const fresh = (await call('settings.get')).settings.newTab;
-      nt.todos = fresh.todos; nt.notes = fresh.notes; nt.focusEnd = fresh.focusEnd;
+      nt.todos = fresh.todos; nt.notes = fresh.notes; nt.focusEnd = fresh.focusEnd; nt.focusLeft = fresh.focusLeft; nt.focusMinutes = fresh.focusMinutes;
       draw();
     } catch (e) {}
   });
