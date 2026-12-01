@@ -146,6 +146,12 @@ public sealed partial class MainWindow : Window
         tabScroll.Content = tabStrip;
         tabScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
         tabScroll.SizeChanged += (_, __) => FitTabs();
+        tabScroll.PreviewMouseWheel += (s, e) =>
+        {
+            if (Services.Settings.Bool("verticalTabs")) return;
+            tabScroll.ScrollToHorizontalOffset(tabScroll.HorizontalOffset - e.Delta);
+            e.Handled = true;
+        };
         tabArea.Children.Add(tabScroll);
 
         // columns: [side tabs] [main]
@@ -404,12 +410,16 @@ public sealed partial class MainWindow : Window
         bool vert = Services.Settings.Bool("verticalTabs");
         double max = Services.Settings.Str("tabWidth") switch { "compact" => 150, "wide" => 280, _ => 210 };
         double avail = tabScroll.ActualWidth > 80 ? tabScroll.ActualWidth - 44 : max * Math.Max(1, tabs.Count);
-        double per = Math.Max(96, Math.Min(max, avail / Math.Max(1, tabs.Count) - 4));
+        double per = Math.Max(52, Math.Min(max, avail / Math.Max(1, tabs.Count) - 4));
         foreach (var t in tabs)
         {
-            if (t.Header == null) continue;
-            t.Header.Width = vert ? double.NaN : per;
+            if (t.Header == null || !(t.Header.Tag is Parts p)) continue;
+            double w = per;
+            if (per < 70 && t == active) w = 70;                       // the selected tab always keeps room for its close button
+            t.Header.Width = vert ? double.NaN : w;
             t.Header.HorizontalAlignment = HorizontalAlignment.Stretch;
+            p.Title.Visibility = !vert && w < 92 ? Visibility.Collapsed : Visibility.Visible;   // very narrow tabs show just the icon
+            StyleHeader(t);
         }
     }
 
@@ -491,8 +501,11 @@ public sealed partial class MainWindow : Window
         if (active != null) active.LastActive = DateTime.Now;
         active = t;
         t.LastActive = DateTime.Now;
-        foreach (var x in tabs) { if (x.Host != null) x.Host.Visibility = PaneVisible(x, t) ? Visibility.Visible : Visibility.Collapsed; Refresh(x); }
+        bool ready = t.Host != null;      // a brand new tab has no page yet: keep showing the old one until it does
+        foreach (var x in tabs) { if (ready && x.Host != null) x.Host.Visibility = PaneVisible(x, t) ? Visibility.Visible : Visibility.Collapsed; Refresh(x); }
         LayoutPanes();
+        FitTabs();
+        Dispatcher.BeginInvoke(new Action(() => { try { t.Header?.BringIntoView(); } catch { } }), System.Windows.Threading.DispatcherPriority.Loaded);
         _ = ShowAsync(t);
         UpdateChrome(true);
         SaveSession();
@@ -503,7 +516,7 @@ public sealed partial class MainWindow : Window
         try { await t.EnsureCreatedAsync(content); }
         catch (Exception ex) { MessageBox.Show("Could not create a browser view:\n" + ex.Message, "Snowflake"); return; }
         if (t.Host == null) return;
-        t.Host.Visibility = PaneVisible(t, active) ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var x in tabs) { if (x.Host != null) x.Host.Visibility = PaneVisible(x, active) ? Visibility.Visible : Visibility.Collapsed; }
         LayoutPanes();
         if (active != t) return;
         if (t.Url == UrlResolver.NewTab || t.Url == "") { address.Focus(); address.SelectAll(); } else t.FocusPage();
@@ -570,7 +583,8 @@ public sealed partial class MainWindow : Window
         var shape = S.Str("tabShape");
         t.Header.CornerRadius = new CornerRadius(shape == "square" ? 3 : shape == "soft" ? 6 : 8);
         p.Title.SetResourceReference(TextBlock.ForegroundProperty, on ? "Text" : "Mute");
-        bool showClose = on || S.Bool("alwaysShowClose") || t.Header.IsMouseOver;
+        bool narrow = !double.IsNaN(t.Header.Width) && t.Header.Width < 70;
+        bool showClose = (on || S.Bool("alwaysShowClose") || t.Header.IsMouseOver) && !(narrow && !on);
         p.Close.Opacity = showClose ? 1 : 0;
         p.Close.IsHitTestVisible = showClose;
     }

@@ -139,6 +139,14 @@ public sealed class BrowserTab
         Core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
         try { Core.AddWebResourceRequestedFilter("veil://*", CoreWebView2WebResourceContext.All); } catch (Exception ex) { Dbg("veil filter: " + ex.Message); }
         Dbg("tab created, scheme filter added");
+        try
+        {
+            // Until a page has painted, show the app's colour instead of white (no white flash on a dark theme).
+            var bgBrush = System.Windows.Application.Current.TryFindResource("Bg") as System.Windows.Media.SolidColorBrush;
+            if (bgBrush != null)
+                controller.DefaultBackgroundColor = System.Drawing.Color.FromArgb(bgBrush.Color.A, bgBrush.Color.R, bgBrush.Color.G, bgBrush.Color.B);
+        }
+        catch { }
         Wire(controller);
         await ApplyScriptsAsync();
 
