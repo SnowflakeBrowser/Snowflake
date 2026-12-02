@@ -1,5 +1,8 @@
 // Show script errors on the page instead of leaving it blank.
+const __t0 = Date.now();
+let editing = false;   // shortcut-edit mode flag used by the start page key handlers
 function showErr(err) {
+  if (Date.now() - __t0 > 4000) { try { console.error(err); } catch (_) {} return; }   // late errors must not wipe a page that already works
   try {
     const pre = document.createElement('pre');
     pre.style.cssText = 'padding:24px;white-space:pre-wrap;color:#f08080;font:13px Consolas,monospace';
