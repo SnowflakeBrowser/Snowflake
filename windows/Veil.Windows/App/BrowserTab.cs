@@ -138,7 +138,13 @@ public sealed class BrowserTab
         st.IsPasswordAutosaveEnabled = false;
         st.AreDevToolsEnabled = Services.Settings.Bool("developerTools");
         ApplyCookieMode();
-        Core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+        foreach (var kind in new[]
+        {
+            CoreWebView2WebResourceContext.Document, CoreWebView2WebResourceContext.Script, CoreWebView2WebResourceContext.Image,
+            CoreWebView2WebResourceContext.Media, CoreWebView2WebResourceContext.XmlHttpRequest, CoreWebView2WebResourceContext.Fetch,
+            CoreWebView2WebResourceContext.Ping, CoreWebView2WebResourceContext.Other,
+        })
+            Core.AddWebResourceRequestedFilter("*", kind);
         try { Core.AddWebResourceRequestedFilter("veil://*", CoreWebView2WebResourceContext.All); } catch (Exception ex) { Dbg("veil filter: " + ex.Message); }
         Dbg("tab created, scheme filter added");
         try
@@ -477,6 +483,16 @@ public sealed class BrowserTab
         };
     }
 
+    string hostCacheUrl, hostCache = "";
+    string PageHost
+    {
+        get
+        {
+            if (!ReferenceEquals(hostCacheUrl, Url)) { hostCacheUrl = Url; hostCache = UrlResolver.HostOf(Url); }
+            return hostCache;
+        }
+    }
+
     void OnRequest(object sender, CoreWebView2WebResourceRequestedEventArgs e)
     {
         var uri = e.Request.Uri;
@@ -498,16 +514,23 @@ public sealed class BrowserTab
             return;
         }
         if (!(uri.StartsWith("http://") || uri.StartsWith("https://") || uri.StartsWith("ws://") || uri.StartsWith("wss://"))) return;
-        if (Services.Settings.Bool("sendGPC")) e.Request.Headers.SetHeader("Sec-GPC", "1");
         var ctx = e.ResourceContext;
-        if (ctx == CoreWebView2WebResourceContext.Document) return;
-        if (Services.Blocker.ShouldBlock(uri, UrlResolver.HostOf(Url), MapType(ctx)))
+        if (ctx == CoreWebView2WebResourceContext.Document)
+        {
+            if (Services.Settings.Bool("sendGPC")) e.Request.Headers.SetHeader("Sec-GPC", "1");       // pages and frames only: one call per page, not per file
+            return;
+        }
+        if (Services.Blocker.ShouldBlock(uri, PageHost, MapType(ctx)))
             e.Response = Services.Env.CreateWebResourceResponse(null, 403, "Blocked", "");
     }
 
     public void Dispose(Grid content)
     {
-        try { content.Children.Remove(Host); Host?.Dispose(); } catch { }
+        var host = Host;
         Host = null; Core = null;
+        if (host == null) return;
+        try { host.Visibility = System.Windows.Visibility.Collapsed; content.Children.Remove(host); } catch { }
+        // Shutting a web page down can take a moment; do it after the window has redrawn so closing a tab feels instant.
+        System.Windows.Application.Current.Dispatcher.BeginInvoke(new Action(() => { try { host.Dispose(); } catch { } }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
     }
 }

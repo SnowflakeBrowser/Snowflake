@@ -83,8 +83,22 @@ static class Theme
             if (dark) { chrome = Hsb(hs.hue, hs.sat, 0.16); field = Hsb(hs.hue, hs.sat * 0.9, 0.23); tab = Hsb(hs.hue, hs.sat * 0.8, 0.31); back = Hsb(hs.hue, hs.sat, 0.14); }
             else { chrome = Hsb(hs.hue, hs.sat * 0.28, 0.93); field = Hsb(hs.hue, hs.sat * 0.10, 0.99); tab = Colors.White; back = Hsb(hs.hue, hs.sat * 0.20, 0.96); }
         }
-        else if (dark) { chrome = Rgb(19, 20, 23); field = Rgb(32, 34, 39); tab = Rgb(44, 47, 55); back = Rgb(19, 20, 23); }
-        else { chrome = Rgb(232, 232, 228); field = Rgb(250, 250, 248); tab = Colors.White; back = Rgb(244, 244, 241); }
+        else if (themeName == "black")
+        {
+            if (dark) { chrome = Rgb(10, 10, 11); field = Rgb(26, 26, 29); tab = Rgb(40, 40, 45); back = Rgb(10, 10, 11); }
+            else { chrome = Rgb(232, 232, 228); field = Rgb(250, 250, 248); tab = Colors.White; back = Rgb(244, 244, 241); }
+        }
+        else if (themeName == "snowflake")
+        {
+            if (dark) { chrome = Rgb(35, 59, 84); field = Rgb(48, 78, 108); tab = Rgb(66, 104, 140); back = Rgb(16, 30, 44); }
+            else { chrome = Rgb(194, 223, 245); field = Rgb(234, 245, 253); tab = Colors.White; back = Rgb(221, 238, 250); }
+        }
+        else
+        {
+            // "default": plain gray
+            if (dark) { chrome = Rgb(61, 62, 67); field = Rgb(75, 76, 82); tab = Rgb(94, 95, 102); back = Rgb(26, 26, 28); }
+            else { chrome = Rgb(221, 222, 225); field = Rgb(239, 239, 241); tab = Colors.White; back = Rgb(232, 232, 235); }
+        }
         ChromeColor = chrome;
 
         r["Bg"] = Solid(back);
@@ -95,8 +109,10 @@ static class Theme
         r["Mute"] = Solid(dark ? Rgb(154, 154, 166) : Rgb(102, 102, 111));
         r["Line"] = Solid(dark ? Alpha(0x2B, 255) : Alpha(0x2B, 0));
         r["TabClear"] = Brushes.Transparent;
-        r["TabIdle"] = Solid(dark ? Alpha(0x09, 255) : Alpha(0x08, 0));
-        r["TabHover"] = Solid(dark ? Alpha(0x14, 255) : Alpha(0x0F, 0));
+        r["TabIdle"] = Brushes.Transparent;
+        r["TabHover"] = Solid(dark ? Alpha(0x0E, 255) : Alpha(0x0D, 0));
+        r["TabSelBorder"] = Solid(dark ? Alpha(0x24, 255) : Alpha(0x24, 0));
+        r["TabIdleBorder"] = Solid(dark ? Alpha(0x10, 255) : Alpha(0x12, 0));
         var accent = Accents.TryGetValue(Services.Settings.Str("accent") ?? "", out var a) ? a : Accents["snow"];
         r["Accent"] = Solid(HexColor(dark ? accent.dark : accent.light));
     }
@@ -446,7 +462,10 @@ public sealed partial class MainWindow : Window
             if (t.Header == null || !(t.Header.Tag is Parts p)) continue;
             double w = per;
             if (per < 70 && t == active) w = 70;                       // the selected tab always keeps room for its close button
-            t.Header.Width = vert ? double.NaN : w;
+            double want = vert ? double.NaN : w;
+            bool same = (double.IsNaN(want) && double.IsNaN(t.Header.Width)) || (!double.IsNaN(want) && !double.IsNaN(t.Header.Width) && Math.Abs(t.Header.Width - want) < 0.5);
+            if (same && p.Title.Visibility == (!vert && w < 92 ? Visibility.Collapsed : Visibility.Visible)) continue;
+            t.Header.Width = want;
             t.Header.HorizontalAlignment = HorizontalAlignment.Stretch;
             p.Title.Visibility = !vert && w < 92 ? Visibility.Collapsed : Visibility.Visible;   // very narrow tabs show just the icon
             StyleHeader(t);
@@ -538,7 +557,8 @@ public sealed partial class MainWindow : Window
         Refresh(t);
         LayoutPanes();
         FitTabs();
-        Dispatcher.BeginInvoke(new Action(() => { try { t.Header?.BringIntoView(); } catch { } }), System.Windows.Threading.DispatcherPriority.Loaded);
+        if (tabScroll.ScrollableWidth > 0 || tabScroll.ScrollableHeight > 0)
+            Dispatcher.BeginInvoke(new Action(() => { try { t.Header?.BringIntoView(); } catch { } }), System.Windows.Threading.DispatcherPriority.Loaded);
         _ = ShowAsync(t);
         UpdateChrome(true);
         SaveSession();
@@ -612,7 +632,7 @@ public sealed partial class MainWindow : Window
         t.Header.SetResourceReference(Border.BackgroundProperty, on ? "TabActive" : "TabIdle");
         var S = Services.Settings;
         bool outlined = S.Bool("tabBorders");
-        t.Header.SetResourceReference(Border.BorderBrushProperty, !outlined ? "TabClear" : (on ? "Accent" : "Line"));
+        t.Header.SetResourceReference(Border.BorderBrushProperty, !outlined ? "TabClear" : (on ? "TabSelBorder" : "TabIdleBorder"));
         var shape = S.Str("tabShape");
         t.Header.CornerRadius = new CornerRadius(shape == "square" ? 3 : shape == "soft" ? 6 : 8);
         p.Title.SetResourceReference(TextBlock.ForegroundProperty, on ? "Text" : "Mute");
