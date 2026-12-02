@@ -66,9 +66,14 @@ static class Theme
         catch { return true; }
     }
 
+    static string lastThemeKey;
+
     public static void Apply()
     {
         bool dark = IsDark();
+        var themeKey = dark + "|" + Services.Settings.Str("browserTheme") + "|" + Services.Settings.Str("accent");
+        if (themeKey == lastThemeKey) return;
+        lastThemeKey = themeKey;
         var r = Application.Current.Resources;
 
         Color chrome, field, tab, back;
@@ -128,6 +133,7 @@ public sealed partial class MainWindow : Window
     readonly Grid chrome = new();
     readonly Grid rootGrid = new();
     readonly Grid captionRow = new();
+    bool servicesPending;
     System.Windows.Shell.WindowChrome captionChrome;
     bool fullscreen; WindowState prevState; WindowStyle prevStyle;
 
@@ -217,7 +223,12 @@ public sealed partial class MainWindow : Window
             var m = Keyboard.Modifiers;
             if (HandleShortcut(k, m.HasFlag(ModifierKeys.Control), m.HasFlag(ModifierKeys.Shift), m.HasFlag(ModifierKeys.Alt))) e.Handled = true;
         };
-        Services.Changed += () => Dispatcher.BeginInvoke(new Action(OnServicesChanged));
+        Services.Changed += () =>
+        {
+            if (servicesPending) return;
+            servicesPending = true;
+            Dispatcher.BeginInvoke(new Action(() => { servicesPending = false; OnServicesChanged(); }));
+        };
         SourceInitialized += (s, e) => ApplyTitleBar();
         PreviewMouseMove += (s, e) => OnTabDragMove(e);
         PreviewMouseLeftButtonUp += (s, e) => EndTabDrag();
@@ -405,6 +416,25 @@ public sealed partial class MainWindow : Window
     void ApplyTitleBar() => TitleBar.Apply(this, Theme.ChromeColor, Theme.IsDark());
 
     /// Tabs share the strip like on the Mac: they shrink to fit instead of scrolling out of sight.
+    /// The "+" sits right after the last tab. When the tabs fill the whole bar it is pinned to the right edge so it never scrolls away.
+    void PlaceNewTabButton(bool pinned)
+    {
+        if (Services.Settings.Bool("verticalTabs")) return;
+        if (pinned)
+        {
+            if (newTabBtn.Parent == tabArea) return;
+            (newTabBtn.Parent as Panel)?.Children.Remove(newTabBtn);
+            DockPanel.SetDock(newTabBtn, Dock.Right);
+            tabArea.Children.Insert(0, newTabBtn);
+        }
+        else
+        {
+            if (newTabBtn.Parent == tabStrip) return;
+            (newTabBtn.Parent as Panel)?.Children.Remove(newTabBtn);
+            tabStrip.Children.Add(newTabBtn);
+        }
+    }
+
     void FitTabs()
     {
         bool vert = Services.Settings.Bool("verticalTabs");
@@ -421,6 +451,7 @@ public sealed partial class MainWindow : Window
             p.Title.Visibility = !vert && w < 92 ? Visibility.Collapsed : Visibility.Visible;   // very narrow tabs show just the icon
             StyleHeader(t);
         }
+        PlaceNewTabButton(!vert && tabs.Count * (per + 4) > tabScroll.ActualWidth - 8 && tabScroll.ActualWidth > 80);
     }
 
     void ToggleVertical() { Services.Settings.Set("verticalTabs", System.Text.Json.Nodes.JsonValue.Create(!Services.Settings.Bool("verticalTabs"))); Services.Notify(); }
@@ -479,6 +510,7 @@ public sealed partial class MainWindow : Window
         else if (Services.Settings.Bool("newTabNextToCurrent") && active != null && tabs.Contains(active)) idx = tabs.IndexOf(active) + 1;
         tabs.Insert(idx, t);
         tabStrip.Children.Insert(idx, t.Header);
+        if (Services.Settings.Bool("tabAnimations")) t.Header.BeginAnimation(UIElement.OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)));
         FitTabs();
         UpdateTabBadge();
         Refresh(t);
@@ -502,7 +534,8 @@ public sealed partial class MainWindow : Window
         active = t;
         t.LastActive = DateTime.Now;
         bool ready = t.Host != null;      // a brand new tab has no page yet: keep showing the old one until it does
-        foreach (var x in tabs) { if (ready && x.Host != null) x.Host.Visibility = PaneVisible(x, t) ? Visibility.Visible : Visibility.Collapsed; Refresh(x); }
+        foreach (var x in tabs) { if (ready && x.Host != null) x.Host.Visibility = PaneVisible(x, t) ? Visibility.Visible : Visibility.Collapsed; if (x != t) StyleHeader(x); }
+        Refresh(t);
         LayoutPanes();
         FitTabs();
         Dispatcher.BeginInvoke(new Action(() => { try { t.Header?.BringIntoView(); } catch { } }), System.Windows.Threading.DispatcherPriority.Loaded);
@@ -890,7 +923,20 @@ public sealed partial class MainWindow : Window
     }
 
     // ---------- persistence ----------
+    System.Windows.Threading.DispatcherTimer sessionTimer;
+
     void SaveSession()
+    {
+        if (sessionTimer == null)
+        {
+            sessionTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
+            sessionTimer.Tick += (s, e) => { sessionTimer.Stop(); DoSaveSession(); };
+        }
+        sessionTimer.Stop();
+        sessionTimer.Start();
+    }
+
+    void DoSaveSession()
     {
         if (tabs.Count == 0) return;
         var s = new SessionState();
@@ -908,7 +954,7 @@ public sealed partial class MainWindow : Window
             if (MessageBox.Show("Close Snowflake?", "Snowflake", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) { e.Cancel = true; return; }
         if (Services.Downloads.HasActive &&
             MessageBox.Show("A download is still running. Quit anyway?", "Snowflake", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) { e.Cancel = true; return; }
-        SaveSession();
+        DoSaveSession();
         var rb = RestoreBounds;
         Services.Window.Value = new WindowBounds { Left = rb.Left, Top = rb.Top, Width = rb.Width, Height = rb.Height, Maximized = WindowState == WindowState.Maximized };
         if (Services.Settings.Bool("clearHistoryOnQuit")) Services.History.Clear();

@@ -81,8 +81,10 @@ public sealed class BrowserTab
     }
 
     /// Small trace file (%APPDATA%\Veil\debug.log) so problems loading Veil's own pages can be found.
+    const bool DebugLog = false;      // switch on only when hunting a problem: it writes to disk on the UI thread
     public static void Dbg(string msg)
     {
+        if (!DebugLog) return;
         try
         {
             var dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Veil");
